@@ -9,6 +9,7 @@ import { recordCommandHistory } from '../lib/commands'
 import { terminalPalette } from '../lib/theme'
 import { getDevicePassword, updateDeviceSession } from '../lib/db'
 import { useI18n } from '../i18n'
+import { attachTerminalClipboardShortcuts } from '../lib/terminalClipboard'
 
 const reconnectingDeviceIds = new Set<string>()
 const SESSION_SNAPSHOT_MAX_CHARS = 80_000
@@ -188,6 +189,7 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.loadAddon(new WebLinksAddon())
+    attachTerminalClipboardShortcuts(term, '[terminal]')
     term.open(containerRef.current)
     termRef.current = term
     fitRef.current = fit

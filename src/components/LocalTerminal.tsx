@@ -5,6 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { localStart, localInput, localResize, onLocalData, onLocalClosed } from '../lib/local'
 import { useStore, type CustomTheme, type TerminalSettings, type ThemeMode } from '../store'
 import { terminalPalette } from '../lib/theme'
+import { attachTerminalClipboardShortcuts } from '../lib/terminalClipboard'
 
 function terminalOptions(settings: TerminalSettings, themeMode: ThemeMode, customTheme?: CustomTheme | null) {
   const palette = terminalPalette(themeMode, customTheme)
@@ -46,6 +47,7 @@ export function LocalTerminal({ height }: { height: number }) {
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.loadAddon(new WebLinksAddon())
+    attachTerminalClipboardShortcuts(term, '[local-terminal]')
     term.open(containerRef.current)
     fit.fit()
     termRef.current = term
