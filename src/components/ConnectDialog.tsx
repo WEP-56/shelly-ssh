@@ -219,7 +219,7 @@ export function ConnectDialog() {
 
   const S = styles
   return (
-    <div style={S.overlay} onClick={e => e.target === e.currentTarget && setShowConnect(false)}>
+    <div style={S.overlay}>
       <div style={S.box}>
         <div style={S.hd}><span style={S.hdTitle}>{connectDraft ? t('connect.connectDevice') : t('connect.newConnection')}</span>
           <button style={S.closeBtn} onClick={() => setShowConnect(false)}>x</button></div>

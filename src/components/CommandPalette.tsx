@@ -192,8 +192,8 @@ export function CommandPalette() {
   }
 
   return (
-    <div style={s.backdrop} onMouseDown={() => setCommandPaletteOpen(false)}>
-      <div style={s.panel} onMouseDown={e => e.stopPropagation()}>
+    <div style={s.backdrop}>
+      <div style={s.panel}>
         <div style={s.inputRow}>
           <span style={s.prompt}>/</span>
           <input
@@ -285,8 +285,8 @@ function LongCommandEditor({
   }
 
   return (
-    <div style={s.editorOverlay} onMouseDown={onClose}>
-      <div style={s.editor} onMouseDown={e => e.stopPropagation()}>
+    <div style={s.editorOverlay}>
+      <div style={s.editor}>
         <div style={s.editorTitle}>{t('command.longCommand')}</div>
         <textarea
           ref={textRef}

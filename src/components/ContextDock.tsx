@@ -860,8 +860,8 @@ function FileTransferDialog({
 }) {
   const { t } = useI18n()
   return (
-    <div style={s.transferOverlay} onMouseDown={onCancel}>
-      <div style={s.transferDialog} onMouseDown={e => e.stopPropagation()}>
+    <div style={s.transferOverlay}>
+      <div style={s.transferDialog}>
         <div style={s.transferTitle}>{title}</div>
         <div style={s.transferSource}>{sourceLabel}</div>
         <label style={s.transferField}>
@@ -924,8 +924,8 @@ function ConfirmDialog({
 }) {
   const { t } = useI18n()
   return (
-    <div style={s.transferOverlay} onMouseDown={onCancel}>
-      <div style={s.transferDialog} onMouseDown={e => e.stopPropagation()}>
+    <div style={s.transferOverlay}>
+      <div style={s.transferDialog}>
         <div style={s.transferTitle}>{title}</div>
         <div style={s.confirmMessage}>{message}</div>
         {conflictPolicy && onConflictPolicyChange && (

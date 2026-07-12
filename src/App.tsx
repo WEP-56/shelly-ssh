@@ -1,5 +1,6 @@
 ﻿import { getCurrentWindow } from '@tauri-apps/api/window'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { Suspense, lazy, useRef, useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
@@ -26,7 +27,7 @@ export default function App() {
           localOpen, localHeight, bottomPanelMode, toggleLocal, setLocalHeight, setCommandPaletteOpen,
           commandPaletteOpen, showSettings, setConns, setCommandHistory, setCommandSnippets, rightTab,
           themeMode, customThemes, uiFontSize, patchConn, sidebarWidth, setSidebarWidth, rightDockWidth,
-          autoCheckUpdates } = useStore(s => s)
+          autoCheckUpdates, language } = useStore(s => s)
   const active = conns.find(c => c.id === activeId)
   const customTheme = useMemo(
     () => customThemes.find(theme => theme.id === themeMode) ?? null,
@@ -37,10 +38,50 @@ export default function App() {
     .filter(c => c.status === 'connected' && c.sessionId)
     .map(c => ({ id: c.id, sessionId: c.sessionId! })), [conns])
   const connectedSessionKey = connectedSessions.map(c => `${c.id}:${c.sessionId}`).join('|')
+  const trayConnections = useMemo(() => conns
+    .filter(c => c.status === 'connected' && c.sessionId)
+    .map(c => ({ id: c.id, name: c.name, host: c.host, username: c.username })), [conns])
+  const trayConnectionKey = trayConnections
+    .map(c => `${c.id}:${c.name}:${c.username}@${c.host}`)
+    .join('|')
   const secondaryDataLoadedRef = useRef(false)
   const rightDockMountedRef = useRef(rightOpen)
   const autoUpdateCheckedRef = useRef(false)
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null)
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined
+    win.onCloseRequested(event => {
+      event.preventDefault()
+      const behavior = useStore.getState().closeBehavior
+      if (behavior === 'tray') {
+        win.hide().catch(err => console.warn('[window] hide failed', err))
+      } else if (behavior === 'minimize') {
+        win.minimize().catch(err => console.warn('[window] minimize failed', err))
+      } else {
+        invoke('app_exit').catch(err => console.warn('[window] exit failed', err))
+      }
+    }).then(fn => { unlisten = fn })
+    return () => unlisten?.()
+  }, [])
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined
+    listen<string>('tray-open-connection', event => {
+      const state = useStore.getState()
+      if (state.conns.some(connection => connection.id === event.payload)) {
+        state.setActive(event.payload)
+      }
+    }).then(fn => { unlisten = fn })
+    return () => unlisten?.()
+  }, [])
+
+  useEffect(() => {
+    invoke('tray_update_connections', {
+      connections: trayConnections,
+      language,
+    }).catch(err => console.warn('[tray] menu update failed', err))
+  }, [trayConnectionKey, language])
 
   useEffect(() => {
     let cancelled = false

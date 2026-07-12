@@ -1,14 +1,17 @@
 mod ai;
+mod clipboard;
 mod db;
 mod file_jobs;
 mod local_term;
 mod ssh;
+mod tray;
 mod update;
 use ai::{
     ai_approve_tool, ai_complete_interactive_tool, ai_deny_tool, ai_execute_approved_tool,
     ai_read_terminal, ai_send_message,
 };
 use base64::{engine::general_purpose, Engine as _};
+use clipboard::{clipboard_read, clipboard_write};
 use db::{
     db_add_command_history, db_bind_ai_conversation_session, db_clear_command_history,
     db_create_ai_conversation, db_delete_ai_conversation, db_delete_ai_provider,
@@ -30,6 +33,7 @@ use ssh::{
     ssh_collect_device_stats, ssh_connect, ssh_disconnect, ssh_host_key_respond, ssh_input,
     ssh_list_known_hosts, ssh_remove_known_host, ssh_resize, HostKeyPromptStore, SessionStore,
 };
+use tray::{app_exit, tray_update_connections};
 use update::{
     open_github_repository, update_check, update_current_version, update_download,
     update_install_and_exit,
@@ -90,6 +94,7 @@ pub fn run() {
                 started.elapsed().as_millis()
             );
             app.manage(db);
+            tray::init(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -148,6 +153,10 @@ pub fn run() {
             file_list_jobs,
             file_cancel_job,
             read_image_data_url,
+            clipboard_read,
+            clipboard_write,
+            tray_update_connections,
+            app_exit,
             update_current_version,
             update_check,
             update_download,

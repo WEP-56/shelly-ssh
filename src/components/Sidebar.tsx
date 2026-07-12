@@ -193,8 +193,8 @@ export function Sidebar() {
           </div>
         )}
         {hostKeyPanel && (
-          <div style={s.modalOverlay} onMouseDown={() => setHostKeyPanel(null)}>
-            <div style={s.modal} onMouseDown={e => e.stopPropagation()}>
+          <div style={s.modalOverlay}>
+            <div style={s.modal}>
               <div style={s.modalTitle}>{t('devices.hostKey')}</div>
               <div style={s.modalSub}>{hostKeyPanel.device.username}@{hostKeyPanel.device.host}:{hostKeyPanel.device.port}</div>
               {hostKeyPanel.entries.length === 0 ? (
@@ -219,8 +219,8 @@ export function Sidebar() {
           </div>
         )}
         {selectedDevicePanel && (
-          <div style={s.modalOverlay} onMouseDown={() => setDevicePanel(null)}>
-            <div style={s.modal} onMouseDown={e => e.stopPropagation()}>
+          <div style={s.modalOverlay}>
+            <div style={s.modal}>
               <div style={s.modalTitle}>{selectedDevicePanel.name}</div>
               <div style={s.detailGrid}>
                 <span>{t('connect.host')}</span><strong>{selectedDevicePanel.host}</strong>
@@ -240,8 +240,8 @@ export function Sidebar() {
           </div>
         )}
         {deleteDeviceConfirm && (
-          <div style={s.modalOverlay} onMouseDown={() => setDeleteDeviceConfirm(null)}>
-            <div style={s.modal} onMouseDown={e => e.stopPropagation()}>
+          <div style={s.modalOverlay}>
+            <div style={s.modal}>
               <div style={s.modalTitle}>{t('devices.deleteConfirmTitle')}</div>
               <div style={s.modalSub}>{deleteDeviceConfirm.username}@{deleteDeviceConfirm.host}:{deleteDeviceConfirm.port}</div>
               <div style={s.warningText}>

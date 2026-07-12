@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
 import { sshConnect, sshInput, sshResize, onSshData, onSshClosed, onSshClosedDetail } from '../lib/ssh'
@@ -9,7 +10,9 @@ import { recordCommandHistory } from '../lib/commands'
 import { terminalPalette } from '../lib/theme'
 import { getDevicePassword, updateDeviceSession } from '../lib/db'
 import { useI18n } from '../i18n'
-import { attachTerminalClipboardShortcuts } from '../lib/terminalClipboard'
+import { readClipboardText, writeClipboardText } from '../lib/clipboard'
+import { attachTerminalClipboardShortcuts, prepareTerminalPaste } from '../lib/terminalClipboard'
+import { TerminalSearchBar } from './TerminalSearchBar'
 
 const reconnectingDeviceIds = new Set<string>()
 const SESSION_SNAPSHOT_MAX_CHARS = 80_000
@@ -130,14 +133,17 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
+  const searchRef = useRef<SearchAddon | null>(null)
+  const pasteTextRef = useRef<(text: string) => void>(() => undefined)
   const inputLineRef = useRef('')
-  const copiedSelectionRef = useRef('')
   const sessionTextRef = useRef('')
   const sessionDeviceRef = useRef<TerminalRestoreSnapshot | null>(null)
   const sessionDecoderRef = useRef(new TextDecoder())
   const snapshotTimerRef = useRef<number | null>(null)
   const [ready, setReady] = useState(false)
   const [restorePrompt, setRestorePrompt] = useState<TerminalRestoreSnapshot | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
   const patchConn = useStore(s => s.patchConn)
   const terminalSettings = useStore(s => s.terminalSettings)
   const restoreTerminalContent = useStore(s => s.connectionSettings.restoreTerminalContent)
@@ -187,12 +193,19 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
     const customTheme = state.customThemes.find(theme => theme.id === state.themeMode) ?? null
     const term = new Terminal(terminalOptions(state.terminalSettings, state.themeMode, customTheme))
     const fit = new FitAddon()
+    const search = new SearchAddon()
     term.loadAddon(fit)
+    term.loadAddon(search)
     term.loadAddon(new WebLinksAddon())
-    attachTerminalClipboardShortcuts(term, '[terminal]')
+    attachTerminalClipboardShortcuts(term, {
+      pasteText: text => pasteTextRef.current(text),
+      openSearch: () => setSearchOpen(true),
+      logPrefix: '[terminal]',
+    })
     term.open(containerRef.current)
     termRef.current = term
     fitRef.current = fit
+    searchRef.current = search
     setReady(true)
     requestAnimationFrame(fitSafely)
     const ro = new ResizeObserver(() => fitSafely())
@@ -204,6 +217,8 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
       term.dispose()
       termRef.current = null
       fitRef.current = null
+      searchRef.current = null
+      pasteTextRef.current = () => undefined
       setReady(false)
     }
   }, [])
@@ -216,34 +231,31 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
   }, [terminalSettings, themeMode, customTheme])
 
   useEffect(() => {
-    const term = termRef.current
-    if (!term || !ready) return
-    const disposable = term.onSelectionChange(() => {
-      if (!terminalSettings.copyOnSelect || !term.hasSelection()) return
-      const text = term.getSelection()
-      if (!text || text === copiedSelectionRef.current) return
-      copiedSelectionRef.current = text
-      navigator.clipboard?.writeText(text).catch(err => console.warn('[terminal] copy selection failed', err))
-    })
-    return () => disposable.dispose()
-  }, [ready, terminalSettings.copyOnSelect])
-
-  useEffect(() => {
     const el = containerRef.current
     const term = termRef.current
     if (!el || !term || !ready) return
+    const onMouseUp = (event: MouseEvent) => {
+      if (event.button !== 0 || !terminalSettings.copyOnSelect || !term.hasSelection()) return
+      const text = term.getSelection()
+      if (text) void writeClipboardText(text).catch(err => console.warn('[terminal] copy selection failed', err))
+    }
     const onContextMenu = (event: MouseEvent) => {
       if (!terminalSettings.rightClickPaste) return
       event.preventDefault()
-      navigator.clipboard?.readText()
+      event.stopPropagation()
+      readClipboardText()
         .then(text => {
-          if (text) term.paste(text)
+          if (text) pasteTextRef.current(text)
         })
         .catch(err => console.warn('[terminal] paste failed', err))
     }
-    el.addEventListener('contextmenu', onContextMenu)
-    return () => el.removeEventListener('contextmenu', onContextMenu)
-  }, [ready, terminalSettings.rightClickPaste])
+    el.addEventListener('mouseup', onMouseUp)
+    el.addEventListener('contextmenu', onContextMenu, { capture: true })
+    return () => {
+      el.removeEventListener('mouseup', onMouseUp)
+      el.removeEventListener('contextmenu', onContextMenu, true)
+    }
+  }, [ready, terminalSettings.copyOnSelect, terminalSettings.rightClickPaste])
 
   // wire session
   useEffect(() => {
@@ -254,6 +266,9 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
     sessionDeviceRef.current = null
     sessionDecoderRef.current = new TextDecoder()
     setRestorePrompt(null)
+    setSearchOpen(false)
+    setSearchQuery('')
+    searchRef.current?.clearDecorations()
     const connectedDevice = useStore.getState().conns.find(c => c.sessionId === sessionId)
     if (connectedDevice) {
       sessionDeviceRef.current = {
@@ -341,6 +356,15 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
       }
     }
 
+    const pasteText = (text: string) => {
+      if (!text) return
+      trackCommandInput(text)
+      const data = prepareTerminalPaste(term, text)
+      sshInput(sessionId, Array.from(new TextEncoder().encode(data)))
+        .catch(err => console.warn('[terminal] paste input failed', err))
+    }
+    pasteTextRef.current = pasteText
+
     const onProgrammaticInsert = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId: string; text: string }>).detail
       if (detail?.sessionId !== sessionId) return
@@ -360,6 +384,7 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
 
     return () => {
       flushSnapshot()
+      if (pasteTextRef.current === pasteText) pasteTextRef.current = () => undefined
       window.removeEventListener('shelly-command-inserted', onProgrammaticInsert)
       unData?.(); unClosed?.(); unClosedDetail?.(); d1.dispose(); d2.dispose()
     }
@@ -371,8 +396,23 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
 
   useEffect(() => {
     if (!visible) return
-    requestAnimationFrame(fitSafely)
+    requestAnimationFrame(() => {
+      fitSafely()
+      termRef.current?.focus()
+    })
   }, [visible])
+
+  const updateSearch = (value: string) => {
+    setSearchQuery(value)
+    if (value) searchRef.current?.findNext(value, { incremental: true })
+    else searchRef.current?.clearDecorations()
+  }
+
+  const closeSearch = () => {
+    setSearchOpen(false)
+    searchRef.current?.clearDecorations()
+    requestAnimationFrame(() => termRef.current?.focus())
+  }
 
   return (
     <div style={{
@@ -384,6 +424,14 @@ export function TerminalView({ sessionId, visible = true }: { sessionId: string 
       padding: `${terminalSettings.paddingY}px ${terminalSettings.paddingX}px`,
       overflow:'hidden',
     }}>
+      <TerminalSearchBar
+        open={searchOpen && visible}
+        value={searchQuery}
+        onChange={updateSearch}
+        onPrevious={() => searchQuery && searchRef.current?.findPrevious(searchQuery)}
+        onNext={() => searchQuery && searchRef.current?.findNext(searchQuery)}
+        onClose={closeSearch}
+      />
       {restorePrompt && restoreTerminalContent && visible && (
         <div style={s.restoreToast}>
           <div style={s.restoreTitle}>{restorePrompt.name || restorePrompt.host}</div>

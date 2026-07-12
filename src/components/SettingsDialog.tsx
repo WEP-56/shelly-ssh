@@ -4,6 +4,7 @@ import {
   defaultCustomThemeColors,
   useStore,
   type BottomPanelMode,
+  type CloseBehavior,
   type CustomTheme,
   type CustomThemeColors,
   type DefaultAuthMethod,
@@ -72,6 +73,8 @@ export function SettingsDialog() {
     setDefaultDownloadDir,
     autoCheckUpdates,
     setAutoCheckUpdates,
+    closeBehavior,
+    setCloseBehavior,
   } = useStore(s => s)
   const { t } = useI18n()
   const [tab, setTab] = useState<'common' | 'terminal' | 'connection' | 'model' | 'about'>('model')
@@ -268,8 +271,8 @@ export function SettingsDialog() {
   if (!showSettings) return null
 
   return (
-    <div style={s.backdrop} onMouseDown={() => setShowSettings(false)}>
-      <div style={s.dialog} onMouseDown={e => e.stopPropagation()}>
+    <div style={s.backdrop}>
+      <div style={s.dialog}>
         <div style={s.head}>
           <span>{t('settings.title')}</span>
           <button style={s.iconBtn} onClick={() => setShowSettings(false)} title={t('general.close')}><i className="ti ti-x" /></button>
@@ -348,6 +351,14 @@ export function SettingsDialog() {
                   <option value="small">{t('common.sizeSmall')}</option>
                   <option value="medium">{t('common.sizeMedium')}</option>
                   <option value="large">{t('common.sizeLarge')}</option>
+                </select>
+              </label>
+              <label style={s.fieldRow}>
+                <span>{t('common.closeBehavior')}</span>
+                <select style={s.compactSelect} value={closeBehavior} onChange={e => setCloseBehavior(e.target.value as CloseBehavior)}>
+                  <option value="exit">{t('common.closeBehaviorExit')}</option>
+                  <option value="tray">{t('common.closeBehaviorTray')}</option>
+                  <option value="minimize">{t('common.closeBehaviorMinimize')}</option>
                 </select>
               </label>
             </section>
@@ -698,8 +709,8 @@ export function SettingsDialog() {
       </div>
       {availableUpdate && <UpdateDialog update={availableUpdate} onClose={() => setAvailableUpdate(null)} />}
       {sessionManagerOpen && (
-        <div style={s.nestedBackdrop} onMouseDown={() => setSessionManagerOpen(false)}>
-          <div style={s.sessionModal} onMouseDown={e => e.stopPropagation()}>
+        <div style={s.nestedBackdrop}>
+          <div style={s.sessionModal}>
             <div style={s.titleRow}>
               <div style={s.modalTitle}>{t('model.manageSessions')}</div>
               <button style={s.iconBtn} onClick={() => setSessionManagerOpen(false)} title={t('general.close')}><i className="ti ti-x" /></button>
@@ -733,8 +744,8 @@ export function SettingsDialog() {
         </div>
       )}
       {themeDraft && (
-        <div style={s.nestedBackdrop} onMouseDown={() => setThemeDraft(null)}>
-          <div style={s.themeModal} onMouseDown={e => e.stopPropagation()}>
+        <div style={s.nestedBackdrop}>
+          <div style={s.themeModal}>
             <div style={s.titleRow}>
               <div style={s.modalTitle}>{themeDraft.id ? t('theme.editTitle') : t('theme.newTitle')}</div>
               <button style={s.iconBtn} onClick={() => setThemeDraft(null)} title={t('general.close')}><i className="ti ti-x" /></button>

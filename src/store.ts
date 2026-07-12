@@ -49,6 +49,7 @@ export type Language = 'en' | 'zh-CN'
 export type BuiltInThemeMode = 'dark' | 'light' | 'vscode' | 'codex' | 'claude'
 export type ThemeMode = BuiltInThemeMode | `custom:${string}`
 export type UiFontSize = 'small' | 'medium' | 'large'
+export type CloseBehavior = 'exit' | 'tray' | 'minimize'
 export type TerminalCursorStyle = 'block' | 'underline' | 'bar'
 export type AuthMethod = 'password' | 'privateKey'
 export type DefaultAuthMethod = AuthMethod | 'lastUsed'
@@ -190,6 +191,7 @@ interface S {
   connectionSettings: ConnectionSettings
   defaultDownloadDir: string
   autoCheckUpdates: boolean
+  closeBehavior: CloseBehavior
   showSettings: boolean
   setCommandPaletteOpen: (v: boolean) => void
   toggleCommandPalette: () => void
@@ -218,6 +220,7 @@ interface S {
   resetConnectionSettings: () => void
   setDefaultDownloadDir: (path: string) => void
   setAutoCheckUpdates: (enabled: boolean) => void
+  setCloseBehavior: (behavior: CloseBehavior) => void
   setShowSettings: (v: boolean) => void
   setSidebarWidth: (w: number) => void
   setRightDockWidth: (w: number) => void
@@ -448,6 +451,7 @@ export const useStore = create<S>(set => ({
   connectionSettings: readConnectionSettings(),
   defaultDownloadDir: typeof localStorage === 'undefined' ? '' : localStorage.getItem('shelly:defaultDownloadDir') ?? '',
   autoCheckUpdates: readBooleanPref('shelly:autoCheckUpdates', false),
+  closeBehavior: readStringPref<CloseBehavior>('shelly:closeBehavior', 'exit', ['exit', 'tray', 'minimize']),
   showSettings: false,
   setCommandPaletteOpen: v => set({ commandPaletteOpen: v }),
   toggleCommandPalette: () => set(s => ({ commandPaletteOpen: !s.commandPaletteOpen })),
@@ -543,6 +547,10 @@ export const useStore = create<S>(set => ({
   setAutoCheckUpdates: autoCheckUpdates => set(() => {
     writeBooleanPref('shelly:autoCheckUpdates', autoCheckUpdates)
     return { autoCheckUpdates }
+  }),
+  setCloseBehavior: closeBehavior => set(() => {
+    writeStringPref('shelly:closeBehavior', closeBehavior)
+    return { closeBehavior }
   }),
   setShowSettings: showSettings => set({ showSettings }),
   setSidebarWidth: w => set(() => {
