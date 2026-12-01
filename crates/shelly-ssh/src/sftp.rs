@@ -14,9 +14,9 @@ use shelly_domain::{
     FileVersion, RemoteDocument, RemoteFile, RemoteFileKind, remote_join, remote_parent,
 };
 use std::{future::Future, sync::Arc, time::Duration};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
+mod pipeline;
 mod sudo;
 #[cfg(test)]
 mod tests;
@@ -273,11 +273,14 @@ impl Sftp {
                 Some(temp.clone()),
             )
             .await?;
-            for (i, chunk) in bytes.chunks(CHUNK as usize).enumerate() {
-                wire.raw
-                    .write(guard.id(), i as u64 * CHUNK as u64, chunk.to_vec())
-                    .await?;
-            }
+            pipeline::write(
+                &wire,
+                guard.id(),
+                &mut &bytes[..],
+                bytes.len() as u64,
+                &|_| {},
+            )
+            .await?;
             // Chown can clear setuid/setgid: restore ownership before permissions.
             let temp_attrs = wire.raw.fstat(guard.id()).await?.attrs;
             if temp_attrs.uid != original.version.uid || temp_attrs.gid != original.version.gid {
@@ -416,20 +419,11 @@ impl Sftp {
                 Some(temp.clone()),
             )
             .await?;
-            let mut buffer = vec![0u8; CHUNK as usize];
-            let mut offset = 0;
             progress(0, before.len());
-            loop {
-                let n = source.read(&mut buffer).await?;
-                if n == 0 {
-                    break;
-                }
-                wire.raw
-                    .write(guard.id(), offset, buffer[..n].to_vec())
-                    .await?;
-                offset += n as u64;
-                progress(offset, before.len());
-            }
+            let offset = pipeline::write(&wire, guard.id(), &mut source, before.len(), &|done| {
+                progress(done, before.len())
+            })
+            .await?;
             let after = source.metadata().await?;
             ensure!(
                 offset == before.len()
@@ -477,20 +471,16 @@ impl Sftp {
                 None,
             )
             .await?;
-            let mut offset = 0;
             progress(0, attrs.size.unwrap_or(0));
-            loop {
-                match wire.raw.read(guard.id(), offset, CHUNK).await {
-                    Ok(data) if !data.data.is_empty() => {
-                        output.write_all(&data.data).await?;
-                        offset += data.data.len() as u64;
-                        progress(offset, attrs.size.unwrap_or(offset));
-                    }
-                    Ok(_) => break,
-                    Err(SftpError::Status(s)) if s.status_code == StatusCode::Eof => break,
-                    Err(e) => return Err(e.into()),
-                }
-            }
+            let offset = pipeline::read(
+                &wire,
+                guard.id(),
+                &mut output,
+                attrs.size,
+                u64::MAX,
+                &|done| progress(done, attrs.size.unwrap_or(done)),
+            )
+            .await?;
             let after = wire.raw.fstat(guard.id()).await?.attrs;
             ensure!(
                 after.size == attrs.size
@@ -550,20 +540,15 @@ async fn read_document(wire: &Arc<Wire>, path: &str) -> Result<RemoteDocument> {
     )
     .await?;
     let mut bytes = Vec::new();
-    loop {
-        match wire.raw.read(guard.id(), bytes.len() as u64, CHUNK).await {
-            Ok(data) if !data.data.is_empty() => {
-                ensure!(
-                    bytes.len() + data.data.len() <= EDIT_LIMIT as usize,
-                    "文件超过 10 MiB，请下载后编辑"
-                );
-                bytes.extend_from_slice(&data.data);
-            }
-            Ok(_) => break,
-            Err(SftpError::Status(s)) if s.status_code == StatusCode::Eof => break,
-            Err(error) => return Err(error.into()),
-        }
-    }
+    pipeline::read(
+        wire,
+        guard.id(),
+        &mut bytes,
+        before.size,
+        EDIT_LIMIT,
+        &|_| {},
+    )
+    .await?;
     let after = wire.raw.fstat(guard.id()).await?.attrs;
     guard.close().await?;
     let version = stamp(&before, &bytes);

@@ -11,7 +11,7 @@
 - `main`：当前 Rust + CPUI 原生版本，代码来自 `Shelly-Project`。
 - [`old`](https://github.com/WEP-56/shelly-ssh/tree/old)：迁移前的 Tauri 版本，保留原有代码、提交历史及许可证。
 
-当前原生版本已接入 SQLite 加密凭据库、SSH Config 导入、真实 SSH/Alacritty 终端和 SFTP 文件操作。新安装从空主机列表开始；可以新建主机，或在偏好设置/命令面板导入 SSH Config。支持目录浏览、普通文件传输/取消、sudo SFTP 及远程编辑保存；保存会检查版本冲突并保留编码、行尾与权限。编辑器已接入 Winc 的 Rope、事务撤销、跨行高亮、选区与查找替换；已加入窗口状态恢复、终端历史搜索与网页链接打开；真实 Linux 验收继续进行。已验证范围及后续工作见 [`docs/05-backend-progress.md`](./docs/05-backend-progress.md)。
+当前原生版本已接入 SQLite 加密凭据库、SSH Config 导入、真实 SSH/Alacritty 终端和 SFTP 文件操作。新安装从空主机列表开始；可以新建主机，或在偏好设置/命令面板导入 SSH Config。支持目录浏览、普通文件传输/取消、sudo SFTP 及远程编辑保存；文件读写采用有界请求流水线，保存会检查版本冲突并保留编码、行尾与权限。编辑器已接入 Winc 的 Rope、事务撤销、跨行高亮、选区与查找替换；已加入窗口状态恢复、终端历史搜索与网页链接打开。真实 Linux 文件操作和传输验收已通过，窗口内的 TUI/IME 交互仍待验收。已验证范围及后续工作见 [`docs/05-backend-progress.md`](./docs/05-backend-progress.md)，人工操作清单见 [`docs/06-interactive-acceptance.md`](./docs/06-interactive-acceptance.md)。
 
 ## 项目定位与设计哲学
 

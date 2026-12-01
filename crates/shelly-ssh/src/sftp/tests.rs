@@ -16,6 +16,9 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+mod latency;
 
 #[derive(Clone)]
 struct Node {
@@ -54,6 +57,11 @@ struct Shared {
     reject: bool,
     atomic: bool,
     sudo_password: bool,
+    network: Option<Arc<latency::Network>>,
+    read_limit: u32,
+    fail_write_at: Option<u64>,
+    empty_read: bool,
+    oversized_read: bool,
 }
 impl Default for Shared {
     fn default() -> Self {
@@ -67,6 +75,11 @@ impl Default for Shared {
             reject: false,
             atomic: true,
             sudo_password: false,
+            network: None,
+            read_limit: CHUNK,
+            fail_write_at: None,
+            empty_read: false,
+            oversized_read: false,
         }
     }
 }
@@ -204,6 +217,19 @@ impl Handler for Fs {
         offset: u64,
         len: u32,
     ) -> Result<Data, StatusCode> {
+        if self.shared.empty_read {
+            return Ok(Data {
+                id,
+                data: Vec::new(),
+            });
+        }
+        if self.shared.oversized_read {
+            return Ok(Data {
+                id,
+                data: vec![0; len as usize + 1],
+            });
+        }
+        let len = len.min(self.shared.read_limit);
         let path = self.path(&handle)?;
         let nodes = self.shared.nodes.lock().unwrap();
         let n = nodes.get(&path).ok_or(StatusCode::NoSuchFile)?;
@@ -223,6 +249,9 @@ impl Handler for Fs {
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, StatusCode> {
+        if self.shared.fail_write_at.is_some_and(|at| offset >= at) {
+            return Err(StatusCode::PermissionDenied);
+        }
         let path = self.path(&handle)?;
         let mut nodes = self.shared.nodes.lock().unwrap();
         let n = nodes.get_mut(&path).ok_or(StatusCode::NoSuchFile)?;
@@ -363,8 +392,7 @@ impl server::Handler for Sshd {
         self.shared.opens.fetch_add(1, Ordering::SeqCst);
         session.channel_success(id)?;
         let channel = self.channels.remove(&id).unwrap();
-        let fs = Fs::new(self.shared.clone());
-        tokio::spawn(russh_sftp::server::run(channel.into_stream(), fs));
+        latency::serve(channel.into_stream(), self.shared.clone()).await;
         Ok(())
     }
     async fn exec_request(

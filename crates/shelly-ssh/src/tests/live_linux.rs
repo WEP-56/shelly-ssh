@@ -2,7 +2,7 @@
 //! host keys must match a separate known_hosts extract. Only a UUID-named /tmp
 //! directory is modified; cleanup runs even when the checks fail.
 use crate::{
-    connection::{PendingChannel, SshSession, await_success},
+    connection::{PendingChannel, Shell, SshSession, await_success},
     interaction::{Interaction, UserPrompt},
     sftp::{SaveConflict, Sftp},
 };
@@ -132,6 +132,55 @@ async fn command(session: &SshSession, command: &str) -> Result<String> {
     .context("test command timed out")?
 }
 
+async fn concurrent_commands(session: &SshSession, shell: &mut Shell, phase: &str) -> Result<()> {
+    for index in 0..6 {
+        let marker = format!("SHELLY-PTY-{phase}-{index}-{}", uuid::Uuid::new_v4());
+        // Encode the entire marker so the PTY's input echo cannot satisfy the check.
+        let encoded: String = marker.bytes().map(|byte| format!("\\{byte:03o}")).collect();
+        let start = Instant::now();
+        shell
+            .channel
+            .data(format!("printf '{encoded}\\n'\r").as_bytes())
+            .await?;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut output = Vec::new();
+            loop {
+                match shell.channel.wait().await {
+                    Some(ChannelMsg::Data { data }) => {
+                        output.extend_from_slice(&data);
+                        ensure!(output.len() <= 128 * 1024, "PTY output exceeded limit");
+                        if output
+                            .windows(marker.len())
+                            .any(|bytes| bytes == marker.as_bytes())
+                        {
+                            return Ok::<_, anyhow::Error>(());
+                        }
+                    }
+                    Some(ChannelMsg::Close) | None => anyhow::bail!("PTY closed during transfer"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .context("PTY echo timed out during transfer")??;
+        eprintln!(
+            "PTY echo {index} during {phase}: {} ms",
+            start.elapsed().as_millis()
+        );
+        let start = Instant::now();
+        let output = command(session, "printf interactive-ok").await?;
+        ensure!(
+            output == "interactive-ok",
+            "concurrent terminal output mismatch"
+        );
+        eprintln!(
+            "Interactive exec {index} during {phase}: {} ms",
+            start.elapsed().as_millis()
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires explicit Linux test host credentials and pinned known-host keys"]
 async fn live_linux_remote_files_and_concurrent_terminal() -> Result<()> {
@@ -161,6 +210,7 @@ async fn live_linux_remote_files_and_concurrent_terminal() -> Result<()> {
     let sftp = Sftp::new(&session, false, host.alias.clone(), interaction.clone());
     let root = format!("/tmp/shelly-qa-{}", uuid::Uuid::new_v4());
     sftp.mkdir(&root).await?;
+    eprintln!("Remote test directory created: {root}");
     let file = format!("{root}/deploy '中文.sh");
     let transfer = format!("{root}/payload.bin");
     let renamed = format!("{root}/renamed.sh");
@@ -191,26 +241,21 @@ async fn live_linux_remote_files_and_concurrent_terminal() -> Result<()> {
             let mut output = std::fs::File::create(&source)?;
             for _ in 0..256 { output.write_all(&chunk)?; }
         }
+        let mut shell = session.open_shell(100, 30).await?;
         let start = Instant::now();
-        let stream = async {
-            sftp.upload(&source, &transfer, |done, total| {
-                if done % (4 * 1024 * 1024) == 0 || done == total { eprintln!("Upload {done}/{total}"); }
-            }).await?;
-            sftp.download(&transfer, &destination, |done, total| {
-                if done % (4 * 1024 * 1024) == 0 || done == total { eprintln!("Download {done}/{total}"); }
-            }).await?;
-            ensure!(std::fs::read(&source)? == std::fs::read(&destination)?, "transfer changed bytes");
-            Ok::<_, anyhow::Error>(())
-        };
-        let input = async {
-            for index in 0..6 {
-                let output = command(&session, "printf interactive-ok").await?;
-                ensure!(output == "interactive-ok", "concurrent terminal output mismatch");
-                eprintln!("Interactive exec {index} passed while transferring");
-            }
-            Ok::<_, anyhow::Error>(())
-        };
-        tokio::try_join!(stream, input)?;
+        let upload = sftp.upload(&source, &transfer, |done, total| {
+            if done % (4 * 1024 * 1024) == 0 || done == total { eprintln!("Upload {done}/{total}: {} ms", start.elapsed().as_millis()); }
+        });
+        tokio::try_join!(upload, concurrent_commands(&session, &mut shell, "upload"))?;
+        eprintln!("16 MiB upload: {} ms", start.elapsed().as_millis());
+        let download_started = Instant::now();
+        let download = sftp.download(&transfer, &destination, |done, total| {
+            if done % (4 * 1024 * 1024) == 0 || done == total { eprintln!("Download {done}/{total}: {} ms", download_started.elapsed().as_millis()); }
+        });
+        tokio::try_join!(download, concurrent_commands(&session, &mut shell, "download"))?;
+        eprintln!("16 MiB download: {} ms", download_started.elapsed().as_millis());
+        ensure!(std::fs::read(&source)? == std::fs::read(&destination)?, "transfer changed bytes");
+        shell.channel.close().await?;
         eprintln!("16 MiB upload + download with concurrent shell commands: {} ms", start.elapsed().as_millis());
         sftp.rename(&file, &renamed).await?;
         ensure!(sftp.read_document(&renamed).await?.bytes == bytes, "rename changed content");
@@ -222,8 +267,11 @@ async fn live_linux_remote_files_and_concurrent_terminal() -> Result<()> {
     }
     let cleanup = sftp.remove(&root).await;
     session.disconnect().await;
+    match &cleanup {
+        Ok(()) => eprintln!("Remote test directory cleaned up: {root}"),
+        Err(error) => eprintln!("Remote test directory cleanup failed: {root}: {error:#}"),
+    }
     checks?;
     cleanup.context("test directory cleanup failed")?;
-    eprintln!("Remote test directory cleaned up");
     Ok(())
 }
