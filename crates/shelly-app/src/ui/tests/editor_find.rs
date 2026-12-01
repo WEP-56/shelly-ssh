@@ -40,6 +40,11 @@ impl Driver {
                 self.app.doc.find_status(),
                 FindStatus::Searching | FindStatus::Replacing
             ) {
+                // render() polls the worker both before and after declaring the
+                // buttons. A result arriving at the second poll updates the model
+                // while this frame's accessibility tree still has disabled buttons.
+                // Render that settled model before dispatching the next UI action.
+                self.frame();
                 break;
             }
             assert!(Instant::now() < deadline);
