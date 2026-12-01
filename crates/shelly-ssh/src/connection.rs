@@ -179,7 +179,7 @@ impl SshSession {
 }
 
 /// russh Channel 本身不在 Drop 时发 Close；握手失败或被取消也要显式收尾。
-struct PendingChannel(Option<Channel<Msg>>);
+pub(crate) struct PendingChannel(pub Option<Channel<Msg>>);
 impl Drop for PendingChannel {
     fn drop(&mut self) {
         if let Some(channel) = self.0.take() {

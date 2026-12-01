@@ -8,3 +8,6 @@ license.workspace = true
 
 [dependencies]
 shelly-domain.workspace = true
+anyhow.workspace = true
+encoding_rs.workspace = true
+chardetng.workspace = true

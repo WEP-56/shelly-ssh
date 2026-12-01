@@ -181,3 +181,32 @@ vault-new-password = 输入新主密码
 vault-confirm-password = 再次输入新主密码
 vault-password-mismatch = 两次密码不一致或为空
 vault-updated = 已更新凭据库状态
+
+files-loading = 正在读取…
+files-refresh = 刷新
+files-saving = 正在保存…
+files-saved = 文件已保存到远端
+files-unavailable = 会话不可用或文件队列已满，请重试
+files-save-before-run = 请先保存文件，再在终端运行
+files-discard-title = 放弃未保存的修改？
+files-discard-description = 关闭后将丢失本地修改并取消传输。正在保存的内容可能已经写入远端。
+files-discard-confirm = 放弃并关闭
+
+files-new-directory = 新建目录
+files-rename = 重命名
+files-delete = 删除
+files-delete-description = 此操作会删除远端文件或空目录，无法撤销。非空目录不会递归删除。
+files-confirm = 确认
+files-invalid-name = 请输入有效文件名（不能含路径分隔符或换行）
+files-close-before-move = 请先保存并关闭此路径下打开的文档
+files-transfer-complete = 文件传输完成
+files-transfer-failed = 未完成
+
+files-quit-title = 退出并放弃未完成的工作？
+files-quit-description = 尚有未保存文档或正在进行的传输。退出会断开连接，请先保存或等待传输完成。
+files-cd = 在终端进入此目录
+files-copy-path = 复制完整路径
+
+host-sftp-sudo = 使用 sudo 访问 SFTP 文件（重连后生效）
+
+files-export = 另存到本地

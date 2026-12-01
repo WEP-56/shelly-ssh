@@ -25,6 +25,7 @@ use tokio::sync::mpsc as async_mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub enum Event {
+    Files(crate::files::FileEvent),
     Prompt(UserPrompt),
     State {
         secondary: bool,
@@ -74,6 +75,7 @@ enum Command {
 pub struct SessionControl {
     pub generation: u64,
     tx: async_mpsc::Sender<Command>,
+    files: async_mpsc::Sender<crate::files::FileCommand>,
     cancel: CancellationToken,
     pub primary: SharedTerminal,
     pub secondary: SharedTerminal,
@@ -93,6 +95,7 @@ impl SessionControl {
         events: Events,
     ) -> Self {
         let (tx, rx) = async_mpsc::channel(128);
+        let (files, file_rx) = async_mpsc::channel(64);
         let cancel = CancellationToken::new();
         let primary = SharedTerminal::new(GridSize::new(80, 24));
         let secondary = SharedTerminal::new(GridSize::new(80, 24));
@@ -108,6 +111,7 @@ impl SessionControl {
                 events.clone(),
                 engines,
                 rx,
+                file_rx,
                 task_cancel.clone(),
             )
             .await;
@@ -136,6 +140,7 @@ impl SessionControl {
         Self {
             generation,
             tx,
+            files,
             cancel,
             primary,
             secondary,
@@ -154,6 +159,9 @@ impl SessionControl {
     }
     pub fn split(&self, enabled: bool) -> bool {
         self.tx.try_send(Command::Split(enabled)).is_ok()
+    }
+    pub fn files(&self, command: crate::files::FileCommand) -> bool {
+        self.files.try_send(command).is_ok()
     }
 }
 
@@ -251,6 +259,7 @@ async fn run(
     events: Events,
     engines: [SharedTerminal; 2],
     mut rx: async_mpsc::Receiver<Command>,
+    file_rx: async_mpsc::Receiver<crate::files::FileCommand>,
     cancel: CancellationToken,
 ) -> Result<()> {
     let prompt_events = events.clone();
@@ -260,8 +269,18 @@ async fn run(
     });
     let session = tokio::select! {
         _=cancel.cancelled()=>return Ok(()),
-        result=SshSession::connect(&host,&hosts,vault,interaction)=>result?,
+        result=SshSession::connect(&host,&hosts,vault,interaction.clone())=>result?,
     };
+    let file_cancel = cancel.child_token();
+    let file_task = tokio::spawn(crate::files::run(
+        file_rx,
+        shelly_ssh::sftp::Sftp::new(&session, host.sftp_sudo, host.alias.clone(), interaction),
+        id.into(),
+        host.id.clone(),
+        generation,
+        events.clone(),
+        file_cancel.clone(),
+    ));
     let mut panes = HashMap::new();
     let work = async {
         let primary = open_pane(
@@ -317,6 +336,8 @@ async fn run(
     };
     let result = tokio::select! {_=cancel.cancelled()=>Ok(()),result=work=>result};
     panes.clear();
+    file_cancel.cancel();
+    let _ = file_task.await;
     let _ = tokio::time::timeout(Duration::from_secs(2), session.disconnect()).await;
     result
 }

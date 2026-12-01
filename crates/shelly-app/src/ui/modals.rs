@@ -34,6 +34,7 @@ pub struct HostFormState {
     pub socks_host: String,
     pub socks_port: String,
     pub agent_socket: String,
+    pub sftp_sudo: bool,
 }
 
 impl Default for HostFormState {
@@ -60,6 +61,7 @@ impl HostFormState {
             socks_host: String::new(),
             socks_port: "1080".into(),
             agent_socket: String::new(),
+            sftp_sudo: false,
         }
     }
 
@@ -89,6 +91,7 @@ impl HostFormState {
                 _ => "1080".into(),
             },
             agent_socket: host.options.agent_socket.clone().unwrap_or_default(),
+            sftp_sudo: host.sftp_sudo,
         }
     }
 }
@@ -410,12 +413,14 @@ pub fn render_modals(
                 shelly_domain::RouteConfig::ProxyJumpChain { .. } => 3,
             };
             ui.field(t!("host-route")).children(|ui| {
-                let options = [
+                let mut options = vec![
                     (0, t!("host-route-direct").to_string()),
                     (1, "ProxyJump".into()),
                     (2, "SOCKS5".into()),
-                    (3, t!("host-route-imported").to_string()),
                 ];
+                if route_kind == 3 {
+                    options.push((3, t!("host-route-imported").to_string()));
+                }
                 if ui.select(&mut route_kind, &options).changed() {
                     host_form.route = match route_kind {
                         1 => shelly_domain::RouteConfig::ProxyJump {
@@ -427,6 +432,7 @@ pub fn render_modals(
                             username: None,
                             password_secret_id: None,
                         },
+                        3 => host_form.route.clone(),
                         _ => shelly_domain::RouteConfig::Direct,
                     };
                 }
@@ -445,6 +451,7 @@ pub fn render_modals(
                     ui.text_input(&mut host_form.socks_port).placeholder("1080");
                 });
             }
+            ui.checkbox(&mut host_form.sftp_sudo, t!("host-sftp-sudo"));
             let valid_port = host_form
                 .port
                 .trim()

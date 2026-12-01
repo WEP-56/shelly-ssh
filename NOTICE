@@ -35,11 +35,15 @@ Shelly's local framework adaptations are described in vendor/cpui/PATCHES.md.
 
 WinSSH Pro reference implementation
 
-The SSH connection/channel bridge and xterm input mapping were implemented
+The SSH connection/channel bridge, SFTP sudo handshake and xterm input mapping were implemented
 with reference to lantongxue/winssh-pro, local checkout
 dcdb410501cc0f952ab5b2f7a1745075d5dbf197:
-crates/winssh-ssh/src/{connection.rs,bridge.rs,client.rs} and
+crates/winssh-ssh/src/{connection.rs,bridge.rs,client.rs,sftp.rs} and
 crates/winssh-terminal/src/{emulator.rs,keys.rs}.
 Source: https://github.com/lantongxue/winssh-pro
 The upstream Apache-2.0 license is preserved in
 licenses/WinSSH-Pro-Apache-2.0.txt.
+
+The text encoding detection policy in crates/shelly-editor/src/codec.rs
+was implemented with reference to Winc crates/winc-search/src/text.rs
+at the Winc commit identified above.

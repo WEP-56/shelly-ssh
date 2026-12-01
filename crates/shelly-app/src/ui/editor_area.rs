@@ -23,6 +23,7 @@ const LINE_HEIGHT: f32 = 21.0;
 pub struct EditorActions {
     pub select_doc: Option<String>,
     pub close_doc: Option<String>,
+    pub export_doc: Option<String>,
     pub save_doc: Option<String>,
     pub run_in_terminal: Option<String>,
 }
@@ -35,6 +36,7 @@ pub fn render_remote_editor_area(
 ) -> EditorActions {
     let mut actions = EditorActions::default();
     let theme = ui.theme();
+    let modal_open = super::modal_open(ui);
 
     if documents.is_empty() {
         ui.column()
@@ -65,7 +67,7 @@ pub fn render_remote_editor_area(
         .iter()
         .position(|d| d.id == active_doc_id)
         .unwrap_or(0);
-    let can_close = documents.len() > 1;
+    let can_close = true;
 
     ui.column()
         .fill()
@@ -99,9 +101,8 @@ pub fn render_remote_editor_area(
                                     .rounded(theme.radius_sm)
                                     .items_center();
                                 if active {
-                                    tab_style = tab_style
-                                        .bg(theme.surface)
-                                        .shadow(4, 1, theme.shadow);
+                                    tab_style =
+                                        tab_style.bg(theme.surface).shadow(4, 1, theme.shadow);
                                 }
 
                                 let (closed, tab_resp) = ui
@@ -183,6 +184,17 @@ pub fn render_remote_editor_area(
 
                     ui.row().gap(4).items_center().children(|ui| {
                         if ui
+                            .button(t!("files-export"))
+                            .icon(IconName::Download)
+                            .ghost()
+                            .small()
+                            .icon_only()
+                            .tooltip(t!("files-export"))
+                            .clicked()
+                        {
+                            actions.export_doc = Some(active_id.clone());
+                        }
+                        if ui
                             .button(t!("editor-run"))
                             .icon(IconName::Play)
                             .ghost()
@@ -221,17 +233,22 @@ pub fn render_remote_editor_area(
                 .items_center()
                 .children(|ui| {
                     ui.row().gap(6).items_center().children(|ui| {
-                        let host_label = host
-                            .map(|h| h.alias.as_str())
-                            .unwrap_or("remote");
+                        let host_label = host.map(|h| h.alias.as_str()).unwrap_or("remote");
                         ui.text(host_label).text_sm().font_medium();
                         ui.text("❯").text_sm().muted();
-                        ui.text(&doc.remote_path).text_sm().mono().muted().truncate();
+                        ui.text(&doc.remote_path)
+                            .text_sm()
+                            .mono()
+                            .muted()
+                            .truncate();
                     });
 
                     ui.row().gap(10).items_center().children(|ui| {
                         ui.text(doc.language).text_sm().mono().muted();
-                        ui.text("UTF-8").text_sm().mono().muted();
+                        ui.text(doc.encoding.label()).text_sm().mono().muted();
+                        if doc.saving {
+                            ui.text(t!("files-saving")).text_sm().muted();
+                        }
                         ui.text(doc.line_ending.label()).text_sm().mono().muted();
                         ui.text(t!(
                             "editor-ln-col",
@@ -245,9 +262,13 @@ pub fn render_remote_editor_area(
                 });
 
             // 3. 代码编辑视口（`Ui::custom` 绘制行号与词法高亮 + `Canvas::ime()` 处理编辑）
+            use std::hash::{Hash, Hasher};
+            let mut identity = std::collections::hash_map::DefaultHasher::new();
+            doc.id.hash(&mut identity);
             let rev = doc
                 .revision
                 .wrapping_mul(31)
+                .wrapping_add(identity.finish())
                 .wrapping_add(doc.scroll_line as u64)
                 .wrapping_add(u64::from(theme.is_dark()));
 
@@ -276,8 +297,7 @@ pub fn render_remote_editor_area(
                         let (_, h) = p.size();
                         let font = Font::mono(font_size);
                         let vis_row = cur_line.saturating_sub(scroll_line);
-                        let caret_x =
-                            GUTTER_WIDTH + EDITOR_PAD_LEFT + p.measure(font, &cur_prefix);
+                        let caret_x = GUTTER_WIDTH + EDITOR_PAD_LEFT + p.measure(font, &cur_prefix);
                         let caret_y = EDITOR_PAD_TOP + vis_row as f32 * LINE_HEIGHT;
 
                         if caret_y + LINE_HEIGHT <= h
@@ -308,8 +328,12 @@ pub fn render_remote_editor_area(
                 if canvas.hovered() && ui.input().scroll.abs() > 0.1 {
                     let delta_lines = (ui.input().scroll / 28.0).round() as isize;
                     if delta_lines != 0 {
-                        let max_scroll = doc.lines.len().saturating_sub(visible_rows.min(doc.lines.len()));
-                        let next = (doc.scroll_line as isize + delta_lines).clamp(0, max_scroll as isize);
+                        let max_scroll = doc
+                            .lines
+                            .len()
+                            .saturating_sub(visible_rows.min(doc.lines.len()));
+                        let next =
+                            (doc.scroll_line as isize + delta_lines).clamp(0, max_scroll as isize);
                         doc.scroll_line = next as usize;
                     }
                 }
@@ -328,6 +352,9 @@ pub fn render_remote_editor_area(
                 }
 
                 // 键盘编辑与快捷键
+                if modal_open {
+                    return;
+                }
                 let mut edited = false;
                 if let Some(ime) = ui.ime_on(&canvas)
                     && !ime.text().is_empty()
@@ -378,6 +405,9 @@ pub fn render_remote_editor_area(
                 }
                 if canvas.focused() && ui.shortcut_pressed(Shortcut::command('z')) {
                     edited |= doc.undo();
+                }
+                if canvas.focused() && ui.shortcut_pressed(Shortcut::command('y')) {
+                    edited |= doc.redo();
                 }
                 if canvas.focused() && ui.shortcut_pressed(Shortcut::command('s')) {
                     actions.save_doc = Some(doc.id.clone());

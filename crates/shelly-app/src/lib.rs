@@ -8,6 +8,7 @@
 //! 5. 完整离线单元测试覆盖（`Offscreen` 头模式渲染校验）。
 
 mod backend;
+mod files;
 pub mod i18n;
 pub mod theme;
 pub mod ui;
@@ -102,11 +103,16 @@ pub struct ShellyApp {
     pub active_session_id: String,
     next_seq: u64,
 
-    /// 每台主机的远端文件树缓存（M3 接入真实 `SftpSession` 后由异步事件填充）。
-    pub host_files: HashMap<String, Vec<RemoteFile>>,
-    pub selected_file_id: Option<String>,
-    pub documents: Vec<EditorDocument>,
-    pub active_doc_id: String,
+    pub workspace: files::Workspace,
+    workspace_id: String,
+    workspaces: HashMap<String, files::Workspace>,
+    pending_close: Option<(String, Option<String>)>,
+    file_form: Option<files::FileForm>,
+    pending_upload: Option<(String, String)>,
+    pending_download: Option<(String, String)>,
+    pending_export: Option<Vec<u8>>,
+    confirm_quit: bool,
+    allow_quit: bool,
 
     pub host_filter: String,
     pub bottom_term_collapsed: bool,
@@ -120,6 +126,233 @@ pub struct ShellyApp {
 }
 
 impl ShellyApp {
+    fn has_unsaved_work(&self) -> bool {
+        std::iter::once(&self.workspace)
+            .chain(self.workspaces.values())
+            .any(|w| {
+                w.documents.iter().any(|d| d.is_modified || d.saving)
+                    || w.transfers.iter().any(|t| t.result.is_none())
+            })
+    }
+    fn target_directory(&self) -> String {
+        if let Some(selected) = &self.workspace.selected_file_id {
+            if let Some((file, _)) = find_remote_file(&self.workspace.files, selected, "") {
+                return if file.is_dir() {
+                    selected.clone()
+                } else {
+                    shelly_domain::remote_parent(selected).into()
+                };
+            }
+        }
+        self.workspace.root.clone()
+    }
+
+    fn open_file_form(&mut self, ui: &mut Ui<'_>, operation: files::FileOperation, path: String) {
+        if self.demo || !path.starts_with('/') {
+            ui.toast(t!("files-unavailable")).danger();
+            return;
+        }
+        if !matches!(operation, files::FileOperation::Create(_))
+            && self
+                .workspace
+                .documents
+                .iter()
+                .any(|d| d.remote_path == path || d.remote_path.starts_with(&format!("{path}/")))
+        {
+            ui.toast(t!("files-close-before-move")).danger();
+            return;
+        }
+        let name = if matches!(operation, files::FileOperation::Rename) {
+            path.rsplit('/').next().unwrap_or("").into()
+        } else {
+            String::new()
+        };
+        self.file_form = Some(files::FileForm {
+            session: self.active_session_id.clone(),
+            path,
+            name,
+            operation,
+        });
+        ui.open_dialog("files-operation");
+    }
+
+    fn start_transfer(
+        &mut self,
+        ui: &mut Ui<'_>,
+        session: &str,
+        upload: bool,
+        local: std::path::PathBuf,
+        remote: String,
+    ) {
+        if !remote.starts_with('/')
+            || self
+                .workspace_for_mut(session)
+                .transfers
+                .iter()
+                .filter(|t| t.result.is_none())
+                .count()
+                >= 16
+        {
+            ui.toast(t!("files-unavailable")).danger();
+            return;
+        }
+        let id = self.next_id();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let name = format!(
+            "{} {}",
+            if upload { "↑" } else { "↓" },
+            remote.rsplit('/').next().unwrap_or(&remote)
+        );
+        let command = files::FileCommand::Transfer {
+            id,
+            upload,
+            local,
+            remote,
+            cancel: cancel.clone(),
+        };
+        if self.controls.get(session).is_some_and(|c| c.files(command)) {
+            let workspace = self.workspace_for_mut(session);
+            workspace.transfers.retain(|t| t.result.is_none());
+            workspace.transfers.push(files::Transfer {
+                id,
+                name,
+                done: 0,
+                total: 0,
+                result: None,
+                cancel,
+            });
+        } else {
+            ui.toast(t!("files-unavailable")).danger();
+        }
+    }
+
+    fn close_document(&mut self, session_id: &str, doc_id: &str) {
+        let workspace = self.workspace_for_mut(session_id);
+        workspace.documents.retain(|d| d.id != doc_id);
+        if workspace.active_doc_id == doc_id {
+            workspace.active_doc_id = workspace
+                .documents
+                .last()
+                .map(|d| d.id.clone())
+                .unwrap_or_default();
+        }
+    }
+    fn focus_session(&mut self, id: String) {
+        if self.workspace_id != id {
+            let next = self.workspaces.remove(&id).unwrap_or_default();
+            let old = std::mem::replace(&mut self.workspace, next);
+            self.workspaces
+                .insert(std::mem::replace(&mut self.workspace_id, id.clone()), old);
+        }
+        if self.demo && self.workspace.files.is_empty() {
+            if let Some(s) = self.sessions.iter().find(|s| s.id == id) {
+                self.workspace.files = demo_host_files(&s.host_id);
+            }
+        }
+        self.active_session_id = id;
+    }
+
+    fn workspace_for_mut(&mut self, id: &str) -> &mut files::Workspace {
+        if self.workspace_id == id {
+            &mut self.workspace
+        } else {
+            self.workspaces.entry(id.into()).or_default()
+        }
+    }
+
+    fn request_directory(&mut self, id: &str, path: &str) {
+        if self.demo || self.workspace_for_mut(id).loading.contains(path) {
+            return;
+        }
+        if self
+            .controls
+            .get(id)
+            .is_some_and(|c| c.files(files::FileCommand::List(path.into())))
+        {
+            let workspace = self.workspace_for_mut(id);
+            workspace.loading.insert(path.into());
+            workspace.error = None;
+        } else {
+            self.workspace_for_mut(id).error = Some(t!("files-unavailable").to_string());
+        }
+    }
+
+    fn receive_files(&mut self, ui: &mut Ui<'_>, id: &str, event: files::FileEvent) {
+        let workspace = self.workspace_for_mut(id);
+        match event {
+            files::FileEvent::Listed { requested, result } => {
+                workspace.loading.remove(&requested);
+                match result {
+                    Ok(directory) => {
+                        workspace.error = None;
+                        workspace.insert_directory(&requested, directory);
+                    }
+                    Err(error) => {
+                        workspace.error = Some(error.clone());
+                        ui.toast(error).danger();
+                    }
+                }
+            }
+            files::FileEvent::Opened { path, result } => {
+                workspace.opening.remove(&path);
+                match result {
+                    Ok(doc) => {
+                        workspace.active_doc_id = doc.id.clone();
+                        workspace.documents.push(doc);
+                    }
+                    Err(error) => {
+                        ui.toast(error).danger();
+                    }
+                }
+            }
+            files::FileEvent::Saved { doc_id, result } => {
+                if let Some(doc) = workspace.documents.iter_mut().find(|d| d.id == doc_id) {
+                    doc.saving = false;
+                    match result {
+                        Ok(remote) => {
+                            if let Err(error) = doc.saved_remote(remote) {
+                                ui.toast(error.to_string()).danger();
+                            } else {
+                                ui.toast(t!("files-saved")).success();
+                            }
+                        }
+                        Err(error) => {
+                            ui.toast(error).danger();
+                        }
+                    }
+                }
+            }
+            files::FileEvent::Changed { parent, result } => match result {
+                Ok(()) => self.request_directory(id, &parent),
+                Err(error) => {
+                    ui.toast(error).danger();
+                }
+            },
+            files::FileEvent::Progress { id, done, total } => {
+                if let Some(transfer) = workspace.transfers.iter_mut().find(|t| t.id == id) {
+                    transfer.done = done;
+                    transfer.total = total;
+                }
+            }
+            files::FileEvent::Transferred {
+                id: transfer_id,
+                parent,
+                result,
+            } => {
+                if let Some(transfer) = workspace.transfers.iter_mut().find(|t| t.id == transfer_id)
+                {
+                    if let Err(error) = &result {
+                        ui.toast(error).danger();
+                    } else {
+                        ui.toast(t!("files-transfer-complete")).success();
+                    }
+                    transfer.result = Some(result);
+                }
+                self.request_directory(id, &parent);
+            }
+        }
+    }
+
     pub fn new_for_test() -> Self {
         let vault = VaultStore::new_ephemeral();
         let snapshot = VaultSnapshot::demo();
@@ -187,16 +420,31 @@ impl ShellyApp {
             app_icon,
             win32_input: None,
             hit_rects: Vec::with_capacity(16),
-            hosts,
+            hosts: hosts.clone(),
             snippets,
             prefs,
             sessions,
+            workspace_id: active_session_id.clone(),
             active_session_id,
             next_seq: 3,
-            host_files,
-            selected_file_id: demo.then(|| "f-compose".into()),
-            documents,
-            active_doc_id,
+            workspace: files::Workspace {
+                files: hosts
+                    .first()
+                    .and_then(|h| host_files.remove(&h.id))
+                    .unwrap_or_default(),
+                selected_file_id: demo.then(|| "f-compose".into()),
+                documents,
+                active_doc_id,
+                ..Default::default()
+            },
+            workspaces: HashMap::new(),
+            pending_close: None,
+            file_form: None,
+            pending_upload: None,
+            pending_download: None,
+            pending_export: None,
+            confirm_quit: false,
+            allow_quit: false,
             host_filter: String::new(),
             bottom_term_collapsed: false,
             palette_query: String::new(),
@@ -238,7 +486,7 @@ impl ShellyApp {
         if !force_new_tab
             && let Some(existing) = self.sessions.iter().find(|s| s.host_id == host_id)
         {
-            self.active_session_id = existing.id.clone();
+            self.focus_session(existing.id.clone());
             return;
         }
         let Some(host) = self.hosts.iter().find(|h| h.id == host_id).cloned() else {
@@ -246,12 +494,10 @@ impl ShellyApp {
         };
         let seq = self.next_id();
         let sess = SessionTab::new(&host, seq);
-        self.active_session_id = sess.id.clone();
+        self.focus_session(sess.id.clone());
         self.sessions.push(sess);
         if self.demo {
-            self.host_files
-                .entry(host.id.clone())
-                .or_insert_with(|| demo_host_files(&host.id));
+            self.workspace.files = demo_host_files(&host.id);
         } else {
             self.connect_session(self.sessions.len() - 1);
         }
@@ -270,6 +516,8 @@ impl ShellyApp {
                     .unwrap_or_default();
             }
         }
+        self.focus_session(self.active_session_id.clone());
+        self.workspaces.remove(session_id);
     }
 
     pub fn toggle_split_active(&mut self) {
@@ -297,6 +545,21 @@ impl ShellyApp {
         let Some(events) = self.backend_events.clone() else {
             return;
         };
+        let id = self.sessions[idx].id.clone();
+        let workspace = self.workspace_for_mut(&id);
+        workspace.loading.clear();
+        workspace.opening.clear();
+        workspace.loaded.clear();
+        workspace.error = None;
+        for doc in &mut workspace.documents {
+            doc.saving = false;
+        }
+        for transfer in &mut workspace.transfers {
+            if transfer.result.is_none() {
+                transfer.cancel.cancel();
+                transfer.result = Some(Err("连接已重建，请确认目标文件状态".into()));
+            }
+        }
         let session = &mut self.sessions[idx];
         self.controls.remove(&session.id);
         self.backend_generation += 1;
@@ -399,6 +662,10 @@ impl ShellyApp {
             {
                 continue;
             }
+            if let backend::Event::Files(event) = envelope.event {
+                self.receive_files(ui, &envelope.session_id, event);
+                continue;
+            }
             let Some(session) = self
                 .sessions
                 .iter_mut()
@@ -462,6 +729,7 @@ impl ShellyApp {
             return;
         }
         self.sessions[idx].ide_mode = enable;
+        self.workspace.tree_epoch += 1;
         if enable {
             // 若当前窗口较窄且未最大化，自动舒展到舒适的 IDE 宽度
             let (w, h) = ui.window_size();
@@ -482,18 +750,32 @@ impl ShellyApp {
     }
 
     pub fn open_remote_file_by_id(&mut self, file_id: &str) {
-        self.selected_file_id = Some(file_id.to_string());
-        if let Some(existing) = self.documents.iter().find(|d| d.file_id == file_id) {
-            self.active_doc_id = existing.id.clone();
+        self.workspace.selected_file_id = Some(file_id.to_string());
+        if let Some(existing) = self
+            .workspace
+            .documents
+            .iter()
+            .find(|d| d.file_id == file_id)
+        {
+            self.workspace.active_doc_id = existing.id.clone();
             return;
         }
         let Some(host) = self.active_host().cloned() else {
             return;
         };
+        if !self.demo {
+            if !self.workspace.opening.contains(file_id)
+                && self
+                    .controls
+                    .get(&self.active_session_id)
+                    .is_some_and(|c| c.files(files::FileCommand::Open(file_id.into())))
+            {
+                self.workspace.opening.insert(file_id.into());
+            }
+            return;
+        }
         let (found_id, found_name, full_path, raw) = {
-            let Some(tree) = self.host_files.get(&host.id) else {
-                return;
-            };
+            let tree = &self.workspace.files;
             let Some((file, full_path)) = find_remote_file(tree, file_id, "") else {
                 return;
             };
@@ -510,14 +792,43 @@ impl ShellyApp {
         let doc_id = format!("doc-{found_id}-{seq}");
         let doc =
             EditorDocument::from_remote(&doc_id, &found_id, &host.id, &found_name, full_path, &raw);
-        self.active_doc_id = doc_id;
-        self.documents.push(doc);
+        self.workspace.active_doc_id = doc_id;
+        self.workspace.documents.push(doc);
     }
 
     fn save_document(&mut self, ui: &mut Ui<'_>, doc_id: &str) {
-        let Some(doc) = self.documents.iter_mut().find(|d| d.id == doc_id) else {
+        let Some(doc) = self.workspace.documents.iter_mut().find(|d| d.id == doc_id) else {
             return;
         };
+        if !self.demo {
+            if doc.saving {
+                return;
+            }
+            if let Some(original) = doc.remote.clone() {
+                let bytes = match doc.encode_bytes() {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        ui.toast(error.to_string()).danger();
+                        return;
+                    }
+                };
+                let command = files::FileCommand::Save {
+                    doc_id: doc.id.clone(),
+                    original,
+                    bytes,
+                };
+                if self
+                    .controls
+                    .get(&self.active_session_id)
+                    .is_some_and(|c| c.files(command))
+                {
+                    doc.saving = true;
+                } else {
+                    ui.toast(t!("files-unavailable")).danger();
+                }
+            }
+            return;
+        }
         let encoded = doc.encode_for_save();
         let file_id = doc.file_id.clone();
         let doc_name = doc.name.clone();
@@ -525,9 +836,7 @@ impl ShellyApp {
         doc.mark_saved();
 
         // 同步回内存远端文件树（M4 阶段在此处投递 `BackendCommand::SaveRemoteFile` 写回 SFTP）
-        if let Some(tree) = self.host_files.get_mut(&host_id) {
-            update_file_content_in_tree(tree, &file_id, encoded);
-        }
+        update_file_content_in_tree(&mut self.workspace.files, &file_id, encoded);
         let host_alias = self
             .hosts
             .iter()
@@ -539,13 +848,23 @@ impl ShellyApp {
     }
 
     fn run_document_in_terminal(&mut self, ui: &mut Ui<'_>, doc_id: &str) {
-        let Some(doc) = self.documents.iter().find(|d| d.id == doc_id).cloned() else {
+        let Some(doc) = self
+            .workspace
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .cloned()
+        else {
             return;
         };
+        if !self.demo && (doc.is_modified || doc.saving) {
+            ui.toast(t!("files-save-before-run")).danger();
+            return;
+        }
         let cmd = if doc.name.ends_with(".sh") {
-            format!("./{}", doc.name)
+            format!("sh -- {}", shelly_domain::shell_quote(&doc.remote_path))
         } else {
-            format!("cat {}", doc.name)
+            format!("cat -- {}", shelly_domain::shell_quote(&doc.remote_path))
         };
         self.run_command_in_active_pane(&cmd);
         self.bottom_term_collapsed = false;
@@ -566,7 +885,11 @@ impl ShellyApp {
 
     fn create_new_remote_file(&mut self, ui: &mut Ui<'_>) {
         if !self.demo {
-            ui.toast(t!("files-not-ready")).danger();
+            self.open_file_form(
+                ui,
+                files::FileOperation::Create(false),
+                self.target_directory(),
+            );
             return;
         }
         let Some(host) = self.active_host().cloned() else {
@@ -585,10 +908,7 @@ impl ShellyApp {
             content: Some("#!/usr/bin/env bash\necho \"Hello from Shelly\"\n".into()),
             children: vec![],
         };
-        let tree = self
-            .host_files
-            .entry(host.id.clone())
-            .or_insert_with(|| demo_host_files(&host.id));
+        let tree = &mut self.workspace.files;
         if let Some(first_dir) = tree.iter_mut().find(|n| n.is_dir()) {
             first_dir.children.push(new_node);
         } else {
@@ -770,6 +1090,7 @@ impl ShellyApp {
         host.username = form.username.trim().into();
         host.group = form.group.trim().into();
         host.auth_method = form.auth_method;
+        host.sftp_sudo = form.sftp_sudo;
         host.key_path = (!form.key_path.trim().is_empty()).then(|| form.key_path.trim().into());
         host.options.agent_socket =
             (!form.agent_socket.trim().is_empty()).then(|| form.agent_socket.trim().into());
@@ -823,7 +1144,8 @@ impl ShellyApp {
         };
         shelly_ssh::runtime().spawn(async move {
             let work = async {
-                if (!password.is_empty() || !passphrase.is_empty()) && vault.status().await?.locked {
+                if (!password.is_empty() || !passphrase.is_empty()) && vault.status().await?.locked
+                {
                     let notify = events.clone();
                     let interaction = shelly_ssh::interaction::Interaction::new(move |request| {
                         notify.send("", 0, backend::Event::Prompt(request))
@@ -943,7 +1265,17 @@ impl ShellyApp {
 }
 
 impl App for ShellyApp {
+    fn close_requested(&mut self, _: cpui::Window) -> bool {
+        if self.allow_quit || !self.has_unsaved_work() {
+            return true;
+        }
+        self.confirm_quit = true;
+        false
+    }
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if std::mem::take(&mut self.confirm_quit) {
+            ui.open_dialog("files-quit");
+        }
         self.poll_backend(ui);
         let waker = ui.waker();
         self.vault.set_waker(move || waker.wake());
@@ -960,7 +1292,10 @@ impl App for ShellyApp {
         ui.set_toast_position(ToastPosition::BottomRight);
 
         // ==================== 全局快捷键处理 ====================
-        if ui.shortcut_pressed(Shortcut::command('k')) {
+        let modal_open = crate::ui::modal_open(ui);
+        if (!modal_open || ui.is_dialog_open(DIALOG_PALETTE))
+            && ui.shortcut_pressed(Shortcut::command('k'))
+        {
             if ui.is_dialog_open(DIALOG_PALETTE) {
                 ui.close_dialog(DIALOG_PALETTE);
             } else {
@@ -969,21 +1304,23 @@ impl App for ShellyApp {
                 ui.open_dialog(DIALOG_PALETTE);
             }
         }
-        if ui.shortcut_pressed(Shortcut::command('\\')) {
+        if !modal_open && ui.shortcut_pressed(Shortcut::command('\\')) {
             self.prefs.sidebar_open = !self.prefs.sidebar_open;
             self.persist_state();
         }
-        if ui.shortcut_pressed(Shortcut::command('d')) {
+        if !modal_open && ui.shortcut_pressed(Shortcut::command('d')) {
             self.toggle_split_active();
         }
-        if ui.shortcut_pressed(Shortcut::command('e')) {
+        if !modal_open && ui.shortcut_pressed(Shortcut::command('e')) {
             self.prefs.sftp_open = !self.prefs.sftp_open;
             self.persist_state();
         }
-        if ui.shortcut_pressed(Shortcut::command('i')) {
+        if !modal_open && ui.shortcut_pressed(Shortcut::command('i')) {
             self.toggle_ide_mode(ui);
         }
-        if ui.shortcut_pressed(Shortcut::command(',')) {
+        if (!modal_open || ui.is_dialog_open(DIALOG_PREFERENCES))
+            && ui.shortcut_pressed(Shortcut::command(','))
+        {
             if ui.is_dialog_open(DIALOG_PREFERENCES) {
                 ui.close_dialog(DIALOG_PREFERENCES);
             } else {
@@ -1059,11 +1396,7 @@ impl App for ShellyApp {
 
                         let host_snapshot =
                             active_idx.map(|index| self.sessions[index].host.clone());
-                        let files_snapshot = self
-                            .host_files
-                            .get(&active_host_id)
-                            .cloned()
-                            .unwrap_or_default();
+                        let files_snapshot = &self.workspace.files;
                         let term_pal =
                             terminal_palette(self.prefs.appearance, self.prefs.terminal_tone);
 
@@ -1073,17 +1406,24 @@ impl App for ShellyApp {
                             sftp_actions = render_sftp_box(
                                 ui,
                                 host_snapshot.as_ref(),
-                                &files_snapshot,
-                                &mut self.selected_file_id,
+                                files_snapshot,
+                                &mut self.workspace.selected_file_id,
                                 true,
+                                &active_session_id,
+                                &self.workspace.root,
+                                !self.workspace.loading.is_empty(),
+                                self.workspace.error.as_deref(),
+                                &self.workspace.transfers,
+                                &self.workspace.expanded,
+                                self.workspace.tree_epoch,
                             );
 
                             // 第 3 列：上方多标签语法高亮编辑器 + 下方高度可拖拽终端抽屉
                             ui.column().fill().gap(8).overflow_hidden().children(|ui| {
                                 editor_actions = render_remote_editor_area(
                                     ui,
-                                    &mut self.documents,
-                                    &self.active_doc_id,
+                                    &mut self.workspace.documents,
+                                    &self.workspace.active_doc_id,
                                     host_snapshot.as_ref(),
                                 );
 
@@ -1113,9 +1453,16 @@ impl App for ShellyApp {
                                 sftp_actions = render_sftp_box(
                                     ui,
                                     host_snapshot.as_ref(),
-                                    &files_snapshot,
-                                    &mut self.selected_file_id,
+                                    files_snapshot,
+                                    &mut self.workspace.selected_file_id,
                                     false,
+                                    &active_session_id,
+                                    &self.workspace.root,
+                                    !self.workspace.loading.is_empty(),
+                                    self.workspace.error.as_deref(),
+                                    &self.workspace.transfers,
+                                    &self.workspace.expanded,
+                                    self.workspace.tree_epoch,
                                 );
                             }
                         }
@@ -1162,11 +1509,39 @@ impl App for ShellyApp {
         }
 
         // 若有任何弹窗开启，暂停顶栏 HTCAPTION，以便点击顶部遮罩正常关闭弹窗
-        let any_dialog_open = ui.is_dialog_open(DIALOG_PALETTE)
-            || ui.is_dialog_open(DIALOG_HOST_EDITOR)
-            || ui.is_dialog_open(DIALOG_PREFERENCES)
-            || ui.is_dialog_open(DIALOG_REMOVE_HOST)
-            || ui.is_dialog_open(DIALOG_AUTH);
+        if ui
+            .alert_dialog("files-discard", t!("files-discard-title"))
+            .description(t!("files-discard-description"))
+            .cancel(t!("common-cancel"))
+            .confirm(t!("files-discard-confirm"))
+            .danger()
+            .confirmed()
+        {
+            if let Some((session, doc)) = self.pending_close.take() {
+                if let Some(doc) = doc {
+                    self.close_document(&session, &doc);
+                } else {
+                    self.close_session(&session);
+                }
+            }
+        }
+        if let Some((id, command)) = files::render_form(ui, &mut self.file_form) {
+            if !self.controls.get(&id).is_some_and(|c| c.files(command)) {
+                ui.toast(t!("files-unavailable")).danger();
+            }
+        }
+        if ui
+            .alert_dialog("files-quit", t!("files-quit-title"))
+            .description(t!("files-quit-description"))
+            .cancel(t!("common-cancel"))
+            .confirm(t!("files-discard-confirm"))
+            .danger()
+            .confirmed()
+        {
+            self.allow_quit = true;
+            ui.quit();
+        }
+        let any_dialog_open = crate::ui::modal_open(ui);
         if let Some(win_input) = &self.win32_input {
             win_input.update(WindowHitTest {
                 caption_height: if any_dialog_open {
@@ -1186,10 +1561,25 @@ impl App for ShellyApp {
             self.persist_state();
         }
         if let Some(sess_id) = title_actions.select_session {
-            self.active_session_id = sess_id;
+            self.focus_session(sess_id);
         }
         if let Some(sess_id) = title_actions.close_session {
-            self.close_session(&sess_id);
+            if self
+                .workspace_for_mut(&sess_id)
+                .documents
+                .iter()
+                .any(|d| d.is_modified || d.saving)
+                || self
+                    .workspace_for_mut(&sess_id)
+                    .transfers
+                    .iter()
+                    .any(|t| t.result.is_none())
+            {
+                self.pending_close = Some((sess_id, None));
+                ui.open_dialog("files-discard");
+            } else {
+                self.close_session(&sess_id);
+            }
         }
         if title_actions.open_palette || term_actions.open_quick_connect {
             self.palette_query.clear();
@@ -1229,7 +1619,11 @@ impl App for ShellyApp {
             ui.toggle_maximize();
         }
         if title_actions.close_window {
-            ui.quit();
+            if self.has_unsaved_work() {
+                ui.open_dialog("files-quit");
+            } else {
+                ui.quit();
+            }
         }
 
         // 左侧主机栏动作
@@ -1267,32 +1661,96 @@ impl App for ShellyApp {
         }
 
         // SFTP 文件栏与拖入文件上传动作
-        if !ui.dropped_files().is_empty()
-            && let Some(host) = self.active_host()
+        if (ide_mode || self.prefs.sftp_open)
+            && !self.demo
+            && active_session_id == self.active_session_id
         {
-            if self.demo {
-                ui.toast(t!("files-uploaded", host = host.alias.clone()))
-                    .success();
-            } else {
-                ui.toast(t!("files-not-ready")).danger();
+            self.workspace.expanded = sftp_actions.list_directories.iter().cloned().collect();
+        }
+        if let Some(path) = sftp_actions.copy_path {
+            ui.copy_text(path);
+        }
+        if !self.demo
+            && (ide_mode || self.prefs.sftp_open)
+            && active_session_id == self.active_session_id
+        {
+            if sftp_actions.refresh {
+                self.workspace.loaded.clear();
+                self.workspace.error = None;
+            }
+            let id = self.active_session_id.clone();
+            let root = self.workspace.root.clone();
+            if (self.workspace.loaded.is_empty() && self.workspace.error.is_none())
+                || sftp_actions.refresh
+            {
+                let initial = self
+                    .active_host()
+                    .and_then(|h| h.options.default_cwd.clone())
+                    .unwrap_or_else(|| ".".into());
+                self.request_directory(&id, if root.is_empty() { &initial } else { &root });
+            }
+            for path in &sftp_actions.list_directories {
+                if !self.workspace.loaded.contains(path) && self.workspace.error.is_none() {
+                    self.request_directory(&id, path);
+                }
             }
         }
-        if sftp_actions.upload_file
-            && let Some(host) = self.active_host()
-        {
-            if self.demo {
-                ui.toast(t!("files-uploaded", host = host.alias.clone()))
-                    .success();
-            } else {
-                ui.toast(t!("files-not-ready")).danger();
+        for local in ui.dropped_files().to_vec() {
+            if !self.demo {
+                if let Some(name) = local.file_name().and_then(|n| n.to_str()) {
+                    let remote = shelly_domain::remote_join(&self.target_directory(), name);
+                    self.start_transfer(ui, &self.active_session_id.clone(), true, local, remote);
+                }
             }
         }
-        if let Some(file_name) = sftp_actions.download_file {
-            if self.demo {
-                ui.toast(t!("files-downloaded", file = file_name)).success();
-            } else {
-                ui.toast(t!("files-not-ready")).danger();
+        if sftp_actions.upload_file && !self.demo {
+            self.pending_upload = Some((self.active_session_id.clone(), self.target_directory()));
+            ui.show_file_dialog("sftp-upload", cpui::FileDialog::open_file());
+        }
+        if let Some(path) = sftp_actions.download_file
+            && !self.demo
+        {
+            let name = files::download_name(&path);
+            self.pending_download = Some((self.active_session_id.clone(), path));
+            ui.show_file_dialog(
+                "sftp-download",
+                cpui::FileDialog::save_file().file_name(name),
+            );
+        }
+        if let Some([path]) = ui.file_dialog_result("sftp-upload") {
+            let local = path.clone();
+            if let Some((id, parent)) = self.pending_upload.take()
+                && !parent.is_empty()
+            {
+                if let Some(name) = local.file_name().and_then(|n| n.to_str()) {
+                    let remote = shelly_domain::remote_join(&parent, name);
+                    self.start_transfer(ui, &id, true, local, remote);
+                }
             }
+        }
+        if let Some([path]) = ui.file_dialog_result("sftp-download") {
+            let local = path.clone();
+            if let Some((id, remote)) = self.pending_download.take() {
+                self.start_transfer(ui, &id, false, local, remote);
+            }
+        }
+        if sftp_actions.new_directory {
+            self.open_file_form(
+                ui,
+                files::FileOperation::Create(true),
+                self.target_directory(),
+            );
+        }
+        if let Some(path) = sftp_actions.rename {
+            self.open_file_form(ui, files::FileOperation::Rename, path);
+        }
+        if let Some(path) = sftp_actions.remove {
+            self.open_file_form(ui, files::FileOperation::Delete, path);
+        }
+        if sftp_actions.parent && !self.demo {
+            let path = shelly_domain::remote_parent(&self.workspace.root).to_owned();
+            self.workspace.navigate = Some(path.clone());
+            self.request_directory(&self.active_session_id.clone(), &path);
         }
         if sftp_actions.new_file {
             self.create_new_remote_file(ui);
@@ -1315,20 +1773,66 @@ impl App for ShellyApp {
         }
 
         // 编辑器动作
-        if let Some(doc_id) = editor_actions.select_doc {
-            self.active_doc_id = doc_id.clone();
-            if let Some(doc) = self.documents.iter().find(|d| d.id == doc_id) {
-                self.selected_file_id = Some(doc.file_id.clone());
+        if let Some(doc_id) = editor_actions.export_doc
+            && let Some(doc) = self.workspace.documents.iter().find(|d| d.id == doc_id)
+        {
+            match doc.encode_bytes() {
+                Ok(bytes) => {
+                    self.pending_export = Some(bytes);
+                    ui.show_file_dialog(
+                        "editor-export",
+                        cpui::FileDialog::save_file().file_name(files::download_name(&doc.name)),
+                    );
+                }
+                Err(error) => {
+                    ui.toast(error.to_string()).danger();
+                }
             }
         }
-        if let Some(doc_id) = editor_actions.close_doc
-            && self.documents.len() > 1
-            && let Some(pos) = self.documents.iter().position(|d| d.id == doc_id)
-        {
-            self.documents.remove(pos);
-            if self.active_doc_id == doc_id {
-                let next = pos.saturating_sub(1).min(self.documents.len() - 1);
-                self.active_doc_id = self.documents[next].id.clone();
+        if let Some([path]) = ui.file_dialog_result("editor-export") {
+            let path = path.clone();
+            if let Some(bytes) = self.pending_export.take()
+                && let Some(events) = self.backend_events.clone()
+            {
+                shelly_ssh::runtime().spawn(async move {
+                    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                        use std::io::Write;
+                        let mut file = tempfile::NamedTempFile::new_in(
+                            path.parent()
+                                .ok_or_else(|| anyhow::anyhow!("本地路径缺少父目录"))?,
+                        )?;
+                        file.write_all(&bytes)?;
+                        file.as_file().sync_all()?;
+                        file.persist_noclobber(&path)?;
+                        Ok(())
+                    })
+                    .await;
+                    let event = match result {
+                        Ok(Ok(())) => backend::Event::Notice("本地副本已导出".into()),
+                        Ok(Err(e)) => backend::Event::Error(format!("导出失败：{e:#}")),
+                        Err(e) => backend::Event::Error(e.to_string()),
+                    };
+                    events.send("", 0, event);
+                });
+            }
+        }
+        if let Some(doc_id) = editor_actions.select_doc {
+            self.workspace.active_doc_id = doc_id.clone();
+            if let Some(doc) = self.workspace.documents.iter().find(|d| d.id == doc_id) {
+                self.workspace.selected_file_id = Some(doc.file_id.clone());
+            }
+        }
+        if let Some(doc_id) = editor_actions.close_doc {
+            if self
+                .workspace
+                .documents
+                .iter()
+                .any(|d| d.id == doc_id && (d.is_modified || d.saving))
+            {
+                self.pending_close = Some((self.active_session_id.clone(), Some(doc_id)));
+                ui.open_dialog("files-discard");
+            } else {
+                self.close_document(&self.active_session_id.clone(), &doc_id);
             }
         }
         if let Some(doc_id) = editor_actions.save_doc {
@@ -1409,10 +1913,11 @@ impl App for ShellyApp {
             }
             TAG_REMOTE_EDITOR => {
                 if let Some(doc) = self
+                    .workspace
                     .documents
                     .iter()
-                    .find(|d| d.id == self.active_doc_id)
-                    .or_else(|| self.documents.first())
+                    .find(|d| d.id == self.workspace.active_doc_id)
+                    .or_else(|| self.workspace.documents.first())
                 {
                     let is_dark = self.prefs.appearance == shelly_domain::AppearanceMode::Obsidian;
                     let theme = if is_dark {
@@ -1461,6 +1966,30 @@ mod tests {
     use shelly_domain::AppearanceMode;
 
     use super::*;
+
+    #[test]
+    fn same_host_tabs_keep_documents_and_selections_separate() {
+        let mut app = ShellyApp::new_for_test();
+        let first = app.active_session_id.clone();
+        let host = app.sessions[0].host_id.clone();
+        app.workspace.documents[0].insert_text("unsaved");
+        let text = app.workspace.documents[0].encode_for_save();
+        let selected = app.workspace.selected_file_id.clone();
+        app.open_or_focus_host(&host, true);
+        let second = app.active_session_id.clone();
+        assert!(app.workspace.documents.is_empty());
+        app.open_remote_file_by_id("f-compose");
+        assert_ne!(app.workspace.documents[0].encode_for_save(), text);
+        app.focus_session(first.clone());
+        assert_eq!(app.workspace.documents[0].encode_for_save(), text);
+        assert_eq!(app.workspace.selected_file_id, selected);
+        assert!(!app.close_requested(cpui::Window::MAIN));
+        app.close_session(&second);
+        assert_eq!(app.workspace.documents[0].encode_for_save(), text);
+        let doc = app.workspace.documents[0].id.clone();
+        app.close_document(&first, &doc);
+        assert!(!app.workspace.documents.iter().any(|d| d.id == doc));
+    }
 
     #[test]
     fn live_terminal_renders_real_grid_and_last_session_can_close() {
@@ -1515,43 +2044,69 @@ mod tests {
         );
         assert!(!app.hosts.is_empty());
         assert!(app.sessions.is_empty());
-        assert!(app.host_files.is_empty());
-        assert!(app.documents.is_empty());
-        assert!(app.selected_file_id.is_none());
+        assert!(app.workspace.files.is_empty());
+        assert!(app.workspace.documents.is_empty());
+        assert!(app.workspace.selected_file_id.is_none());
     }
 
     #[test]
     fn focused_live_canvas_sends_text_and_ctrl_c_but_auth_dialog_captures_input() {
-        use shelly_terminal::{engine::{SharedTerminal,GridSize},live::{LiveTerminal,TerminalRequest}};
+        use shelly_terminal::{
+            engine::{GridSize, SharedTerminal},
+            live::{LiveTerminal, TerminalRequest},
+        };
         use std::sync::Mutex;
-        let input=Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
-        let sent=input.clone();
-        let mut target=Offscreen::new(1080.0,680.0,1.0).unwrap();
-        let mut ctx=Context::new(paper_theme(true));
-        let mut app=ShellyApp::new_for_test();
-        app.sessions[0].primary.live=Some(LiveTerminal::new(SharedTerminal::new(GridSize::new(80,24)),move|request|{
-            if let TerminalRequest::Input(bytes)=request{sent.lock().unwrap().push(bytes);}true
-        }));
-        ctx.frame(&mut target,&mut app);
-        ctx.frame(&mut target,&mut app);
-        ctx.input.pointer=Some((350.,120.));ctx.input.pressed=true;ctx.input.down=true;
-        ctx.frame(&mut target,&mut app);
-        ctx.input.released=true;ctx.input.down=false;
-        ctx.frame(&mut target,&mut app);
-        ctx.input.text="hello你好".into();
-        ctx.frame(&mut target,&mut app);
+        let input = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let sent = input.clone();
+        let mut target = Offscreen::new(1080.0, 680.0, 1.0).unwrap();
+        let mut ctx = Context::new(paper_theme(true));
+        let mut app = ShellyApp::new_for_test();
+        app.sessions[0].primary.live = Some(LiveTerminal::new(
+            SharedTerminal::new(GridSize::new(80, 24)),
+            move |request| {
+                if let TerminalRequest::Input(bytes) = request {
+                    sent.lock().unwrap().push(bytes);
+                }
+                true
+            },
+        ));
+        ctx.frame(&mut target, &mut app);
+        ctx.frame(&mut target, &mut app);
+        ctx.input.pointer = Some((350., 120.));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        ctx.frame(&mut target, &mut app);
+        ctx.input.released = true;
+        ctx.input.down = false;
+        ctx.frame(&mut target, &mut app);
+        ctx.input.text = "hello你好".into();
+        ctx.frame(&mut target, &mut app);
         ctx.input.shortcuts.push(Shortcut::command('c'));
-        ctx.frame(&mut target,&mut app);
-        assert!(input.lock().unwrap().iter().any(|bytes|bytes=="hello你好".as_bytes()));
-        assert!(input.lock().unwrap().iter().any(|bytes|bytes==b"\x03"));
-        let before=input.lock().unwrap().len();
-        let (reply,_rx)=tokio::sync::oneshot::channel();
-        app.auth_queue.push_back(AuthPrompt::new(String::new(),0,shelly_ssh::interaction::UserPrompt::Secret{host_alias:"test".into(),label:"Test password".into(),reply}));
-        ctx.frame(&mut target,&mut app);
-        ctx.input.text="should-only-reach-dialog".into();
+        ctx.frame(&mut target, &mut app);
+        assert!(
+            input
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|bytes| bytes == "hello你好".as_bytes())
+        );
+        assert!(input.lock().unwrap().iter().any(|bytes| bytes == b"\x03"));
+        let before = input.lock().unwrap().len();
+        let (reply, _rx) = tokio::sync::oneshot::channel();
+        app.auth_queue.push_back(AuthPrompt::new(
+            String::new(),
+            0,
+            shelly_ssh::interaction::UserPrompt::Secret {
+                host_alias: "test".into(),
+                label: "Test password".into(),
+                reply,
+            },
+        ));
+        ctx.frame(&mut target, &mut app);
+        ctx.input.text = "should-only-reach-dialog".into();
         ctx.input.shortcuts.push(Shortcut::command('c'));
-        ctx.frame(&mut target,&mut app);
-        assert_eq!(input.lock().unwrap().len(),before);
+        ctx.frame(&mut target, &mut app);
+        assert_eq!(input.lock().unwrap().len(), before);
     }
 
     #[test]
@@ -1573,6 +2128,32 @@ mod tests {
         save_snapshot_png(
             target.snapshot(),
             std::path::Path::new("../../target/preview-live-terminal.png"),
+        );
+    }
+
+    #[test]
+    #[ignore = "manual SFTP workspace visual QA"]
+    fn render_sftp_workspace_qa() {
+        install_translations(AppLanguage::ZhCn);
+        let mut target = Offscreen::new(1080.0, 680.0, 1.5).unwrap();
+        let mut ctx = Context::new(paper_theme(true));
+        let mut app = ShellyApp::new_for_test();
+        app.sessions[0].ide_mode = true;
+        app.workspace.root = "/home/deploy/projects/shelly/配置".into();
+        app.workspace.transfers.push(files::Transfer {
+            id: 81,
+            name: "↑ application-backup.tar.gz".into(),
+            done: 153_002_501,
+            total: 403_891_201,
+            result: None,
+            cancel: tokio_util::sync::CancellationToken::new(),
+        });
+        for _ in 0..3 {
+            ctx.frame(&mut target, &mut app);
+        }
+        save_snapshot_png(
+            target.snapshot(),
+            std::path::Path::new("../../target/preview-sftp-workspace.png"),
         );
     }
 
@@ -1685,8 +2266,8 @@ mod tests {
                 true,
             );
             app.sessions[0].ide_mode = true;
-            app.active_doc_id = "doc-f-deploy".into();
-            app.selected_file_id = Some("f-deploy".into());
+            app.workspace.active_doc_id = "doc-f-deploy".into();
+            app.workspace.selected_file_id = Some("f-deploy".into());
             ctx.frame(&mut target, &mut app);
             ctx.frame(&mut target, &mut app);
             save_snapshot_png(target.snapshot(), &out_dir.join("preview-remote-ide.png"));

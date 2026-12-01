@@ -6,3 +6,18 @@ pub mod modals;
 pub mod sftp_box;
 pub mod terminal_stage;
 pub mod titlebar;
+
+pub fn modal_open(ui: &cpui::Ui<'_>) -> bool {
+    [
+        auth::DIALOG_AUTH,
+        modals::DIALOG_PALETTE,
+        modals::DIALOG_HOST_EDITOR,
+        modals::DIALOG_PREFERENCES,
+        modals::DIALOG_REMOVE_HOST,
+        "files-discard",
+        "files-operation",
+        "files-quit",
+    ]
+    .into_iter()
+    .any(|id| ui.is_dialog_open(id))
+}

@@ -11,14 +11,14 @@
 - `main`：当前 Rust + CPUI 原生版本，代码来自 `Shelly-Project`。
 - [`old`](https://github.com/WEP-56/shelly-ssh/tree/old)：迁移前的 Tauri 版本，保留原有代码、提交历史及许可证。
 
-当前原生版本已开始 M2 后端接入：SQLite 加密凭据库、SSH Config 导入、真实 SSH 连接及 Alacritty 终端已接入界面。新安装从空主机列表开始；可以新建主机，或在偏好设置/命令面板导入 SSH Config。SFTP 与远程编辑写回尚未接入。已验证范围及后续工作见 [`docs/05-backend-progress.md`](./docs/05-backend-progress.md)。
+当前原生版本已接入 SQLite 加密凭据库、SSH Config 导入、真实 SSH/Alacritty 终端和 SFTP 文件操作。新安装从空主机列表开始；可以新建主机，或在偏好设置/命令面板导入 SSH Config。支持目录浏览、普通文件传输/取消、sudo SFTP 及远程编辑保存；保存会检查版本冲突并保留编码、行尾与权限。Winc 编辑内核、选区和查找替换仍待完成。已验证范围及后续工作见 [`docs/05-backend-progress.md`](./docs/05-backend-progress.md)。
 
 ## 项目定位与设计哲学
 
 - **100% 原生编译，零 WebView / 零 GPU 负担**：前端采用 **[CPUI](https://github.com/DEEIX-AI/cpui)**（从桌面编辑器 [Winc](https://github.com/DEEIX-AI/Winc) 剥离的纯 CPU 光栅化立即模式 UI 框架），空闲 0% CPU、~28MB 内存、冷启动 <100ms、单文件数 MB。
 - **温润无分割线色块设计**：提供 **Paper（暖白档案纸）** 与 **Obsidian（深墨黑）** 两套主题，搭配 Windows 11 无边框一体化顶栏（支持原生拖拽与 Snap Layouts 分屏吸附）。
 - **单连接多通道 SSH 后端**：复用成熟开源方案（`russh` + `russh-sftp` + `alacritty_terminal`），主终端、分屏终端、SFTP 文件树与远程代码编辑器共享同一条已认证 SSH 会话，支持 `~/.ssh/config` 导入、Windows OpenSSH Agent / Pageant、ProxyJump 多级跳板机、SOCKS5 代理及 `sudo` SFTP 提权。
-- **一键变幻 Remote IDE 模式（免远端安装 Agent）**：点击 SFTP 面板上的 `IDE` 按钮或按 `Ctrl+I`，原左侧主机栏保持不变，右侧文件树平滑移入左列，右上方展开多标签语法高亮代码编辑器（基于 `winc-core` + `winc-syntax`），右下方变为可拖拽高度的集成终端，远程文件秒开秒存且原终端会话不断连。
+- **一键变幻 Remote IDE 模式（免远端安装 Agent）**：点击 SFTP 面板上的 `IDE` 按钮或按 `Ctrl+I`，原左侧主机栏保持不变，右侧文件树平滑移入左列，右上方展开多标签语法高亮代码编辑器（计划接入 `winc-core` + `winc-syntax`），右下方变为可拖拽高度的集成终端，远程文件秒开秒存且原终端会话不断连。
 
 ### 交互原型预览
 
@@ -37,7 +37,7 @@ cargo run
 # 运行全工作区单元测试（含 CPUI Offscreen 无头渲染与 Fluent 多语言静态检查）
 cargo test --workspace
 
-# 构建单文件极小体积 Release 包（约 4.5 MB，已内嵌多尺寸高清 icon.png）
+# 构建单文件 Release 包（已内嵌多尺寸 icon.png；4.5 MB 为旧 M1 产物，当前版本需重新测量）
 cargo build --release
 ```
 

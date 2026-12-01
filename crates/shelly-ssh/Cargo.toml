@@ -19,6 +19,9 @@ russh-sftp.workspace = true
 aws-lc-rs.workspace = true
 zeroize.workspace = true
 uuid.workspace = true
+sha2.workspace = true
+time.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

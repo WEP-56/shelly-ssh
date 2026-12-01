@@ -181,3 +181,32 @@ vault-new-password = Enter a new master password
 vault-confirm-password = Confirm the new master password
 vault-password-mismatch = Passwords differ or are empty
 vault-updated = Vault state updated
+
+files-loading = Loading…
+files-refresh = Refresh
+files-saving = Saving…
+files-saved = File saved to remote host
+files-unavailable = Session unavailable or file queue full; please retry
+files-save-before-run = Save the file before running it in the terminal
+files-discard-title = Discard unsaved changes?
+files-discard-description = Closing discards local edits and cancels transfers. A save in progress may already have reached the server.
+files-discard-confirm = Discard and close
+
+files-new-directory = New folder
+files-rename = Rename
+files-delete = Delete
+files-delete-description = Deletes the remote file or empty folder permanently. Nonempty folders are not removed recursively.
+files-confirm = Confirm
+files-invalid-name = Enter a valid name without path separators or line breaks
+files-close-before-move = Save and close documents under this path first
+files-transfer-complete = File transfer complete
+files-transfer-failed = Incomplete
+
+files-quit-title = Quit with unfinished work?
+files-quit-description = There are unsaved documents or active transfers. Quitting disconnects the sessions; save or wait before exiting.
+files-cd = Open directory in terminal
+files-copy-path = Copy full path
+
+host-sftp-sudo = Use sudo for SFTP files (takes effect after reconnect)
+
+files-export = Export local copy

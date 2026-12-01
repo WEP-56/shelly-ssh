@@ -20,15 +20,7 @@ pub fn render(
     active: bool,
     actions: &mut TerminalActions,
 ) -> bool {
-    let modal_open = [
-        super::auth::DIALOG_AUTH,
-        super::modals::DIALOG_PALETTE,
-        super::modals::DIALOG_HOST_EDITOR,
-        super::modals::DIALOG_PREFERENCES,
-        super::modals::DIALOG_REMOVE_HOST,
-    ]
-    .iter()
-    .any(|id| ui.is_dialog_open(*id));
+    let modal_open = super::modal_open(ui);
     let state = pane.connection_state;
     let live = pane.live.as_mut().expect("live terminal");
     live.refresh();

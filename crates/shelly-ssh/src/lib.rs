@@ -3,6 +3,7 @@
 pub mod bridge;
 pub mod connection;
 pub mod interaction;
+pub mod sftp;
 
 pub fn runtime() -> &'static tokio::runtime::Runtime {
     static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();

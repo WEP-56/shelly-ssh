@@ -3,7 +3,11 @@
 use serde::{Deserialize, Serialize};
 
 mod connection;
+mod remote;
 pub use connection::{ConnectionOptions, CredentialRefs, HostKey, HostKeyStatus, HostSource};
+pub use remote::{
+    FileVersion, RemoteDocument, format_size, remote_join, remote_parent, shell_quote,
+};
 
 /// SSH 认证方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

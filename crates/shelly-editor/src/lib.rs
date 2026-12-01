@@ -6,6 +6,8 @@
 //! - M4 阶段可直接接入 `example/Winc/crates/{winc-core, winc-syntax}` 支持大文件 `ropey` 与更多语言。
 
 use shelly_domain::infer_language;
+mod codec;
+pub use codec::Encoding;
 
 /// 远端文件的原始换行符类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +68,12 @@ pub struct EditorDocument {
     pub is_modified: bool,
     pub language: &'static str,
     pub line_ending: LineEnding,
+    pub encoding: Encoding,
+    pub remote: Option<shelly_domain::RemoteDocument>,
+    pub saving: bool,
+    saved_lines: Vec<String>,
     undo_stack: Vec<(Vec<String>, usize, usize)>,
+    redo_stack: Vec<(Vec<String>, usize, usize)>,
     pub revision: u64,
 }
 
@@ -83,9 +90,6 @@ impl EditorDocument {
         let line_ending = LineEnding::detect(raw_content);
         let normalized = raw_content.replace("\r\n", "\n");
         let mut lines: Vec<String> = normalized.split('\n').map(str::to_owned).collect();
-        if lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
-            lines.pop();
-        }
         if lines.is_empty() {
             lines.push(String::new());
         }
@@ -96,6 +100,7 @@ impl EditorDocument {
             host_id: host_id.into(),
             name,
             remote_path: remote_path.into(),
+            saved_lines: lines.clone(),
             lines,
             cursor_line: 0,
             cursor_col: 0,
@@ -103,7 +108,11 @@ impl EditorDocument {
             is_modified: false,
             language,
             line_ending,
+            encoding: Encoding::Utf8,
+            remote: None,
+            saving: false,
             undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
             revision: 1,
         }
     }
@@ -114,18 +123,52 @@ impl EditorDocument {
             LineEnding::Lf => "\n",
             LineEnding::CrLf => "\r\n",
         };
-        let mut out = self.lines.join(sep);
-        out.push_str(sep);
-        out
+        self.lines.join(sep)
+    }
+
+    pub fn from_download(
+        id: String,
+        host_id: String,
+        remote: shelly_domain::RemoteDocument,
+    ) -> anyhow::Result<Self> {
+        let (text, encoding) = Encoding::decode(&remote.bytes)?;
+        let name = remote.path.rsplit('/').next().unwrap_or(&remote.path);
+        let mut doc = Self::from_remote(id, &remote.path, host_id, name, &remote.path, &text);
+        doc.encoding = encoding;
+        doc.remote = Some(remote);
+        Ok(doc)
+    }
+
+    pub fn encode_bytes(&self) -> anyhow::Result<Vec<u8>> {
+        self.encoding.encode(&self.encode_for_save())
+    }
+
+    /// Save acknowledges the submitted snapshot; edits made while it was in flight stay dirty.
+    pub fn saved_remote(&mut self, remote: shelly_domain::RemoteDocument) -> anyhow::Result<()> {
+        let (text, _) = Encoding::decode(&remote.bytes)?;
+        self.saved_lines = text
+            .replace("\r\n", "\n")
+            .split('\n')
+            .map(str::to_owned)
+            .collect();
+        self.remote = Some(remote);
+        self.saving = false;
+        self.is_modified = self.lines != self.saved_lines;
+        self.bump();
+        Ok(())
     }
 
     pub fn mark_saved(&mut self) {
+        self.saved_lines = self.lines.clone();
         self.is_modified = false;
         self.bump();
     }
 
     fn snapshot_undo(&mut self) {
-        if self.undo_stack.len() >= 64 {
+        self.redo_stack.clear();
+        let size = self.lines.iter().map(String::len).sum::<usize>().max(1);
+        let limit = (16 * 1024 * 1024 / size).clamp(1, 64);
+        while self.undo_stack.len() >= limit {
             self.undo_stack.remove(0);
         }
         self.undo_stack
@@ -134,10 +177,27 @@ impl EditorDocument {
 
     pub fn undo(&mut self) -> bool {
         if let Some((lines, line, col)) = self.undo_stack.pop() {
+            self.redo_stack
+                .push((self.lines.clone(), self.cursor_line, self.cursor_col));
             self.lines = lines;
             self.cursor_line = line.min(self.lines.len().saturating_sub(1));
             self.cursor_col = col.min(self.line_char_len(self.cursor_line));
-            self.is_modified = !self.undo_stack.is_empty();
+            self.is_modified = self.lines != self.saved_lines;
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if let Some((lines, line, col)) = self.redo_stack.pop() {
+            self.undo_stack
+                .push((self.lines.clone(), self.cursor_line, self.cursor_col));
+            self.lines = lines;
+            self.cursor_line = line;
+            self.cursor_col = col;
+            self.is_modified = self.lines != self.saved_lines;
             self.bump();
             true
         } else {
@@ -332,10 +392,8 @@ pub fn highlight_line(language: &str, line: &str) -> Vec<SyntaxSpan> {
     let indent = line.len() - trimmed.len();
 
     // 1. 整行注释（`#` 或 `//`）
-    let hash_comment = matches!(
-        language,
-        "YAML" | "Shell" | "TOML" | "Env" | "Config"
-    ) && trimmed.starts_with('#');
+    let hash_comment = matches!(language, "YAML" | "Shell" | "TOML" | "Env" | "Config")
+        && trimmed.starts_with('#');
     let slash_comment = language == "Rust" && trimmed.starts_with("//");
     if hash_comment || slash_comment {
         let mut spans = Vec::new();
@@ -533,20 +591,62 @@ fn is_keyword(language: &str, word: &str) -> bool {
     match language {
         "Shell" => matches!(
             word,
-            "set" | "echo" | "if" | "then" | "else" | "fi" | "for" | "in" | "do" | "done"
-                | "exit" | "export" | "local" | "return" | "docker" | "curl" | "sudo"
+            "set"
+                | "echo"
+                | "if"
+                | "then"
+                | "else"
+                | "fi"
+                | "for"
+                | "in"
+                | "do"
+                | "done"
+                | "exit"
+                | "export"
+                | "local"
+                | "return"
+                | "docker"
+                | "curl"
+                | "sudo"
         ),
         "YAML" | "JSON" | "TOML" => matches!(word, "true" | "false" | "null" | "yes" | "no"),
         "Rust" => matches!(
             word,
-            "fn" | "let" | "mut" | "pub" | "use" | "mod" | "struct" | "enum" | "impl" | "match"
-                | "if" | "else" | "return" | "async" | "await" | "true" | "false" | "Result" | "Ok"
+            "fn" | "let"
+                | "mut"
+                | "pub"
+                | "use"
+                | "mod"
+                | "struct"
+                | "enum"
+                | "impl"
+                | "match"
+                | "if"
+                | "else"
+                | "return"
+                | "async"
+                | "await"
+                | "true"
+                | "false"
+                | "Result"
+                | "Ok"
                 | "Err"
         ),
         "Config" => matches!(
             word,
-            "Host" | "HostName" | "User" | "Port" | "IdentityFile" | "ProxyJump"
-                | "worker_processes" | "events" | "http" | "server" | "auto" | "off" | "on"
+            "Host"
+                | "HostName"
+                | "User"
+                | "Port"
+                | "IdentityFile"
+                | "ProxyJump"
+                | "worker_processes"
+                | "events"
+                | "http"
+                | "server"
+                | "auto"
+                | "off"
+                | "on"
         ),
         _ => false,
     }
@@ -579,5 +679,69 @@ mod tests {
         let spans = highlight_line("YAML", "  image: \"redis:7.2\"");
         assert!(spans.iter().any(|s| s.kind == TokenKind::Key));
         assert!(spans.iter().any(|s| s.kind == TokenKind::String));
+    }
+
+    #[test]
+    fn no_edit_roundtrip_preserves_empty_final_newline_and_bom() {
+        for text in ["", "no newline", "one\n", "two\n\n", "echo 中文\r\n"] {
+            for encoding in [
+                super::Encoding::Utf8,
+                super::Encoding::Utf8Bom,
+                super::Encoding::Utf16Le,
+                super::Encoding::Utf16Be,
+                super::Encoding::Gb18030,
+            ] {
+                let bytes = encoding.encode(text).unwrap();
+                let (decoded, detected) = super::Encoding::decode(&bytes).unwrap();
+                let mut doc = EditorDocument::from_remote("d", "f", "h", "a.sh", "/a.sh", &decoded);
+                doc.encoding = detected;
+                assert_eq!(doc.encode_bytes().unwrap(), bytes);
+            }
+        }
+        assert!(super::Encoding::decode(b"binary\0data").is_err());
+        assert!(super::Encoding::decode(b"mixed\r\nline\n").is_err());
+    }
+
+    #[test]
+    fn undo_redo_tracks_saved_snapshot_instead_of_stack_length() {
+        let mut doc = EditorDocument::from_remote("d", "f", "h", "a.sh", "/a.sh", "before");
+        doc.insert_text("a");
+        doc.mark_saved();
+        doc.insert_text("b");
+        assert!(doc.is_modified);
+        doc.undo();
+        assert!(!doc.is_modified);
+        doc.undo();
+        assert!(doc.is_modified);
+        doc.redo();
+        assert!(!doc.is_modified);
+        doc.redo();
+        assert!(doc.is_modified);
+    }
+
+    #[test]
+    fn save_acknowledgement_does_not_clear_newer_edits() {
+        let mut doc = EditorDocument::from_remote("d", "f", "h", "a.sh", "/a.sh", "old");
+        doc.insert_text("one");
+        let bytes = doc.encode_bytes().unwrap();
+        doc.insert_text("two");
+        let version = shelly_domain::FileVersion {
+            hash: [0; 32],
+            size: bytes.len() as u64,
+            mtime: None,
+            permissions: None,
+            uid: None,
+            gid: None,
+        };
+        doc.saved_remote(shelly_domain::RemoteDocument {
+            path: "/a.sh".into(),
+            resolved_path: "/a.sh".into(),
+            bytes,
+            version,
+        })
+        .unwrap();
+        assert!(doc.is_modified);
+        doc.undo();
+        assert!(!doc.is_modified);
     }
 }
