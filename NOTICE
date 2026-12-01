@@ -55,3 +55,7 @@ commit identified above, including language definitions and the syntax-only
 source generator. Its original GPL-3.0-or-later LICENSE and NOTICE are
 preserved. Shelly's document adapter remains GPL-3.0-only.
 Local manifest/checkout adaptations are recorded in vendor/winc/SHELLY.md.
+
+The Win32 clipboard read in crates/shelly-win32/src/clipboard.rs follows
+CPUI's Apache-2.0 platform/windows.rs allocation/locking contract, with
+bounded input and user-initiated paste. CPUI attribution is retained above.

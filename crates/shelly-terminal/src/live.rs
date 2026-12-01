@@ -13,6 +13,9 @@ pub struct LiveTerminal {
     pub engine: SharedTerminal,
     pub snapshot: Arc<TerminalSnapshot>,
     send: Arc<dyn Fn(TerminalRequest) -> bool + Send + Sync>,
+    pub find_open: bool,
+    pub find_query: String,
+    pub last_mouse: Option<(usize, usize)>,
 }
 impl std::fmt::Debug for LiveTerminal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -34,6 +37,9 @@ impl LiveTerminal {
             engine,
             snapshot,
             send: Arc::new(send),
+            find_open: false,
+            find_query: String::new(),
+            last_mouse: None,
         }
     }
     pub fn refresh(&mut self) {
@@ -43,6 +49,9 @@ impl LiveTerminal {
     }
     pub fn input(&self, bytes: Vec<u8>) -> bool {
         self.engine.bottom();
+        (self.send)(TerminalRequest::Input(bytes))
+    }
+    pub fn mouse_input(&self, bytes: Vec<u8>) -> bool {
         (self.send)(TerminalRequest::Input(bytes))
     }
     pub fn resize(&self, size: GridSize) -> bool {

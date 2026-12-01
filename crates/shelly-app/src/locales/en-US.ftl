@@ -217,3 +217,8 @@ editor-find-prev = Previous
 editor-replace = Replace
 editor-replace-all = Replace all
 editor-replaced = Replaced { $count } matches
+
+terminal-paste = Paste
+terminal-find = Search terminal history
+terminal-no-match = No matches found
+terminal-clipboard-empty = Clipboard text unavailable or clipboard busy

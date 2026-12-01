@@ -12,6 +12,7 @@ mod files;
 pub mod i18n;
 pub mod theme;
 pub mod ui;
+mod window_state;
 
 use shelly_terminal::ConnectionState;
 use std::collections::HashMap;
@@ -67,7 +68,10 @@ pub fn run() -> anyhow::Result<()> {
     let icon = Bitmap::from_png(APP_ICON_PNG).ok();
 
     let mut options = Options::new("Shelly")
-        .size(980, 640)
+        .size(
+            prefs.window.width.clamp(720, 4096),
+            prefs.window.height.clamp(460, 2160),
+        )
         .min_size(720, 460)
         .decorations(false)
         .themes(light, dark)
@@ -113,6 +117,8 @@ pub struct ShellyApp {
     pending_export: Option<Vec<u8>>,
     confirm_quit: bool,
     allow_quit: bool,
+    native_window: Option<Arc<winit::window::Window>>,
+    geometry_changed: Option<std::time::Instant>,
 
     pub host_filter: String,
     pub bottom_term_collapsed: bool,
@@ -126,6 +132,15 @@ pub struct ShellyApp {
 }
 
 impl ShellyApp {
+    fn save_window(&mut self) {
+        if let Some(window) = &self.native_window {
+            if window_state::capture(window, &mut self.prefs.window)
+                || self.geometry_changed.take().is_some()
+            {
+                self.persist_state();
+            }
+        }
+    }
     fn has_unsaved_work(&self) -> bool {
         std::iter::once(&self.workspace)
             .chain(self.workspaces.values())
@@ -445,6 +460,8 @@ impl ShellyApp {
             pending_export: None,
             confirm_quit: false,
             allow_quit: false,
+            native_window: None,
+            geometry_changed: None,
             host_filter: String::new(),
             bottom_term_collapsed: false,
             palette_query: String::new(),
@@ -861,25 +878,35 @@ impl ShellyApp {
         }
         let doc_name = doc.name.clone();
         let cmd = if doc.name.ends_with(".sh") {
-            format!("sh -- {}", shelly_domain::shell_quote(&doc.remote_path))
+            shelly_domain::shell_quote(&doc.remote_path)
         } else {
             format!("cat -- {}", shelly_domain::shell_quote(&doc.remote_path))
         };
-        self.run_command_in_active_pane(&cmd);
+        if !self.run_command_in_active_pane(&cmd) {
+            ui.toast(t!("files-unavailable")).danger();
+            return;
+        }
         self.bottom_term_collapsed = false;
         ui.toast(t!("toast-running", file = doc_name));
     }
 
-    fn run_command_in_active_pane(&mut self, command: &str) {
+    fn run_command_in_active_pane(&mut self, command: &str) -> bool {
         let Some(idx) = self.active_session_index() else {
-            return;
+            return false;
         };
         let host = self.sessions[idx].host.clone();
-        {
-            self.sessions[idx]
-                .active_pane_mut()
-                .run_command(command, &host);
+        let pane = self.sessions[idx].active_pane_mut();
+        if let Some(live) = &pane.live {
+            if pane.connection_state != ConnectionState::Connected {
+                return false;
+            }
+            return live
+                .input(format!("{}\r", command.trim_end_matches(['\r', '\n'])).into_bytes());
         }
+        {
+            pane.run_command(command, &host);
+        }
+        true
     }
 
     fn create_new_remote_file(&mut self, ui: &mut Ui<'_>) {
@@ -1265,6 +1292,7 @@ impl ShellyApp {
 
 impl App for ShellyApp {
     fn close_requested(&mut self, _: cpui::Window) -> bool {
+        self.save_window();
         if self.allow_quit || !self.has_unsaved_work() {
             return true;
         }
@@ -1286,6 +1314,27 @@ impl App for ShellyApp {
             && let Some(window) = ui.winit_window()
         {
             self.win32_input = WindowInput::attach(window);
+        }
+        if self.native_window.is_none() {
+            if let Some(window) = ui.winit_window().cloned() {
+                window_state::restore(&window, &self.prefs.window);
+                self.native_window = Some(window);
+            }
+        } else if let Some(window) = &self.native_window {
+            if window_state::capture(window, &mut self.prefs.window) {
+                self.geometry_changed = Some(std::time::Instant::now());
+                let waker = ui.waker();
+                shelly_ssh::runtime().spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                    waker.wake();
+                });
+            } else if self
+                .geometry_changed
+                .is_some_and(|at| at.elapsed() >= std::time::Duration::from_millis(400))
+            {
+                self.geometry_changed = None;
+                self.persist_state();
+            }
         }
 
         ui.set_toast_position(ToastPosition::BottomRight);
@@ -1618,6 +1667,7 @@ impl App for ShellyApp {
             ui.toggle_maximize();
         }
         if title_actions.close_window {
+            self.save_window();
             if self.has_unsaved_work() {
                 ui.open_dialog("files-quit");
             } else {
@@ -2188,6 +2238,14 @@ mod tests {
         );
         assert!(input.lock().unwrap().iter().any(|bytes| bytes == b"\x03"));
         let before = input.lock().unwrap().len();
+        ctx.input.shortcuts.push(Shortcut::command('f'));
+        ctx.frame(&mut target, &mut app);
+        assert!(app.sessions[0].primary.live.as_ref().unwrap().find_open);
+        assert_eq!(
+            input.lock().unwrap().len(),
+            before,
+            "local search must not send Ctrl+F to the shell"
+        );
         let (reply, _rx) = tokio::sync::oneshot::channel();
         app.auth_queue.push_back(AuthPrompt::new(
             String::new(),

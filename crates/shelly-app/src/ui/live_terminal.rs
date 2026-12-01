@@ -99,63 +99,110 @@ pub fn render(
             if canvas.hovered() {
                 ui.set_cursor(CursorIcon::Text);
             }
-            if canvas.clicked() || canvas.secondary_clicked() {
+            let coords = ui
+                .pointer()
+                .map(|(x, y)| {
+                    let rect = canvas.rect();
+                    (
+                        ((x - rect.x - 14.) / cell_width).floor().max(0.) as usize,
+                        ((y - rect.y - 12.) / line_h).floor().max(0.) as usize,
+                    )
+                })
+                .map(|(col, row)| {
+                    (
+                        col.min(view.size.cols as usize - 1),
+                        row.min(view.size.rows as usize - 1),
+                    )
+                });
+            let link = if canvas.hovered() && ui.input().command {
+                coords
+                    .and_then(|(col, row)| live.engine.url_at(row, col))
+                    .filter(|url| shelly_win32::clipboard::web_url(url))
+            } else {
+                None
+            };
+            if link.is_some() {
+                ui.set_cursor(CursorIcon::Pointer);
+            }
+            if !modal_open && (canvas.clicked() || canvas.secondary_clicked() || canvas.pressed()) {
                 ui.focus(&canvas);
                 focus = true;
             }
-            if (canvas.pressed() || canvas.double_clicked())
-                && let Some((x, y)) = ui.pointer()
+            if !modal_open
+                && canvas.clicked()
+                && let Some(link) = &link
             {
-                let rect = canvas.rect();
-                let col = ((x - rect.x - 14.0) / cell_width).max(0.0);
-                let row = ((y - rect.y - 12.0) / line_h).max(0.0) as usize;
-                if !view.mode.intersects(Mode::MOUSE_MODE) || ui.input().shift {
-                    live.engine.select(
-                        row,
-                        col as usize,
-                        ui.input().pressed || canvas.double_clicked(),
-                        canvas.double_clicked(),
-                        col.fract() >= 0.5,
-                    );
-                } else {
-                    let button = if ui.input().pressed { 0 } else { 32 };
-                    if view.mode.contains(Mode::SGR_MOUSE) {
-                        live.input(
-                            format!("\x1b[<{button};{};{}M", col as usize + 1, row + 1)
-                                .into_bytes(),
+                shelly_win32::clipboard::open_url(link);
+            }
+            if !modal_open && link.is_none() {
+                let reporting = view.mode.intersects(Mode::MOUSE_MODE) && !ui.input().shift;
+                if let Some((col, row)) = coords {
+                    if !reporting && (canvas.pressed() || canvas.double_clicked()) {
+                        let x = ui.pointer().unwrap().0;
+                        live.engine.select(
+                            row,
+                            col,
+                            ui.input().pressed || canvas.double_clicked(),
+                            canvas.double_clicked(),
+                            ((x - canvas.rect().x - 14.) / cell_width).fract() >= 0.5,
                         );
-                    }
-                }
-            }
-            if canvas.focused()
-                && ui.input().released
-                && view.mode.contains(Mode::SGR_MOUSE)
-                && view.mode.intersects(Mode::MOUSE_MODE)
-                && !ui.input().shift
-            {
-                if let Some((x, y)) = ui.pointer() {
-                    let rect = canvas.rect();
-                    let col = ((x - rect.x - 14.0) / cell_width).floor().max(0.0) as usize;
-                    let row = ((y - rect.y - 12.0) / line_h).floor().max(0.0) as usize;
-                    live.input(format!("\x1b[<0;{};{}m", col + 1, row + 1).into_bytes());
-                }
-            }
-            if canvas.hovered() && ui.input().scroll.abs() > 0.1 {
-                let delta = -(ui.input().scroll / 28.).round() as i32;
-                if view.mode.intersects(Mode::MOUSE_MODE) && !ui.input().shift {
-                    if let Some((x, y)) = ui.pointer() {
-                        let rect = canvas.rect();
-                        let col = ((x - rect.x - 14.) / cell_width).floor().max(0.) as usize;
-                        let row = ((y - rect.y - 12.) / line_h).floor().max(0.) as usize;
-                        let code = if delta > 0 { 64 } else { 65 };
-                        for _ in 0..delta.unsigned_abs().min(20) {
-                            live.input(
-                                format!("\x1b[<{code};{};{}M", col + 1, row + 1).into_bytes(),
-                            );
+                    } else if reporting {
+                        use shelly_terminal::mouse::{MouseEvent, encode as mouse};
+                        let mods = Modifiers {
+                            ctrl: ui.input().command,
+                            alt: false,
+                            shift: ui.input().shift,
+                        };
+                        let event = if canvas.pressed() && ui.input().pressed {
+                            Some(MouseEvent::Press(0))
+                        } else if canvas.focused() && ui.input().released {
+                            Some(MouseEvent::Release(0))
+                        } else if canvas.hovered() && live.last_mouse != Some((col, row)) {
+                            Some(MouseEvent::Motion(ui.input().down))
+                        } else {
+                            None
+                        };
+                        if let Some(bytes) = event.and_then(|e| mouse(e, col, row, mods, view.mode))
+                        {
+                            live.mouse_input(bytes);
+                        }
+                        if canvas.secondary_clicked() {
+                            for event in [MouseEvent::Press(2), MouseEvent::Release(2)] {
+                                if let Some(bytes) = mouse(event, col, row, mods, view.mode) {
+                                    live.mouse_input(bytes);
+                                }
+                            }
                         }
                     }
-                } else {
-                    live.engine.scroll(delta);
+                    if canvas.hovered() {
+                        live.last_mouse = Some((col, row));
+                    } else {
+                        live.last_mouse = None;
+                    }
+                }
+                if canvas.hovered() && ui.input().scroll.abs() > 0.1 {
+                    let delta = -(ui.input().scroll / 28.).round() as i32;
+                    if reporting {
+                        if let Some((col, row)) = coords {
+                            for _ in 0..delta.unsigned_abs().min(20) {
+                                if let Some(bytes) = shelly_terminal::mouse::encode(
+                                    shelly_terminal::mouse::MouseEvent::Wheel(delta > 0),
+                                    col,
+                                    row,
+                                    Modifiers {
+                                        ctrl: ui.input().command,
+                                        alt: false,
+                                        shift: false,
+                                    },
+                                    view.mode,
+                                ) {
+                                    live.mouse_input(bytes);
+                                }
+                            }
+                        }
+                    } else {
+                        live.engine.scroll(delta);
+                    }
                 }
             }
             if canvas.focused() && !modal_open && state == ConnectionState::Connected {
@@ -171,6 +218,10 @@ pub fn render(
                             && matches!(ch, 'd' | 'e' | 'i' | 'k' | ',' | '\\')
                             && !m.shift
                         {
+                            continue;
+                        }
+                        if (m.ctrl || m.cmd) && ch == 'f' {
+                            live.find_open = true;
                             continue;
                         }
                         if (m.ctrl || m.cmd) && ch == 'v' {
@@ -218,21 +269,77 @@ pub fn render(
                     }
                 }
             }
-            ui.context_menu(&canvas).children(|ui| {
-                if ui
-                    .menu_item(t!("terminal-copy-selection"))
-                    .icon(IconName::Copy)
-                    .clicked()
-                {
-                    actions.copy_text = live.engine.selected_text();
-                }
-                if ui.menu_item(t!("menu-clear-buffer")).clicked() {
-                    live.engine.clear();
-                }
-                if ui.menu_item(t!("menu-reconnect")).clicked() {
-                    actions.reconnect = true;
-                }
-            });
+            if !view.mode.intersects(Mode::MOUSE_MODE) || ui.input().shift {
+                ui.context_menu(&canvas).children(|ui| {
+                    if ui
+                        .menu_item(t!("terminal-paste"))
+                        .icon(IconName::Clipboard)
+                        .clicked()
+                    {
+                        if let Some(text) = shelly_win32::clipboard::text() {
+                            ui.focus(&canvas);
+                            if !live.input(live.engine.paste(&text)) {
+                                ui.toast(t!("terminal-input-full")).danger();
+                            }
+                        } else {
+                            ui.toast(t!("terminal-clipboard-empty")).danger();
+                        }
+                    }
+                    if ui.menu_item(t!("terminal-find")).clicked() {
+                        live.find_open = true;
+                    }
+
+                    if ui
+                        .menu_item(t!("terminal-copy-selection"))
+                        .icon(IconName::Copy)
+                        .clicked()
+                    {
+                        actions.copy_text = live.engine.selected_text();
+                    }
+                    if ui.menu_item(t!("menu-clear-buffer")).clicked() {
+                        live.engine.clear();
+                    }
+                    if ui.menu_item(t!("menu-reconnect")).clicked() {
+                        actions.reconnect = true;
+                    }
+                });
+            }
+            if live.find_open {
+                let surface = ui.theme().surface;
+                ui.row()
+                    .self_start()
+                    .justify_self_end()
+                    .offset(-12, 36)
+                    .w(320)
+                    .gap(4)
+                    .p(5)
+                    .rounded_md()
+                    .bg(surface)
+                    .children(|ui| {
+                        let submit = ui
+                            .text_input(&mut live.find_query)
+                            .placeholder(t!("terminal-find"))
+                            .autofocus()
+                            .submitted();
+                        let previous = ui.button("↑").small().clicked();
+                        let next = ui.button("↓").small().clicked();
+                        if submit || previous || next {
+                            match live.engine.find(&live.find_query, previous) {
+                                Ok(true) => {}
+                                Ok(false) => {
+                                    ui.toast(t!("terminal-no-match"));
+                                }
+                                Err(error) => {
+                                    ui.toast(error).danger();
+                                }
+                            }
+                        }
+                        if ui.button("×").ghost().small().clicked() {
+                            live.find_open = false;
+                            ui.focus(&canvas);
+                        }
+                    });
+            }
             ui.row()
                 .self_start()
                 .justify_self_end()

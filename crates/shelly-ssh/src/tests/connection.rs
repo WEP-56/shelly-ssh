@@ -502,6 +502,25 @@ async fn windows_agent_named_pipe_signs_without_exporting_a_private_key_to_the_c
     let mut server = fixture(Some(key.public_key().clone()), false).await;
     server.host.auth_method = AuthMethod::SshAgent;
     server.host.options.agent_socket = Some(pipe);
+    let allowed_key = tempfile::tempdir().unwrap();
+    let key_path = allowed_key.path().join("allowed.pub");
+    std::fs::write(&key_path, key.public_key().to_openssh().unwrap()).unwrap();
+    server.host.key_path = Some(key_path.to_string_lossy().into_owned());
+    server.host.options.identities_only = true;
+    let denied = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    std::fs::write(&key_path, denied.public_key().to_openssh().unwrap()).unwrap();
+    assert!(
+        SshSession::connect(
+            &server.host,
+            &[],
+            VaultStore::new_ephemeral(),
+            interactions(true, Arc::default())
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(server.seen.authentications.load(Ordering::SeqCst), 0);
+    std::fs::write(&key_path, key.public_key().to_openssh().unwrap()).unwrap();
     let result = SshSession::connect(
         &server.host,
         &[],

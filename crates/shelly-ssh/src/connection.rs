@@ -496,6 +496,27 @@ async fn authenticate_keys(
 
 type DynamicAgent = AgentClient<Box<dyn AgentStream + Send + Unpin>>;
 async fn authenticate_agent(handle: &mut Handle<SshHandler>, host: &HostProfile) -> Result<()> {
+    let allowed = if host.options.identities_only {
+        let paths: Vec<_> = host
+            .key_path
+            .iter()
+            .chain(host.options.additional_key_paths.iter())
+            .cloned()
+            .collect();
+        Some(tokio::task::spawn_blocking(move || -> Result<Vec<russh::keys::PublicKey>> {
+            let mut keys=Vec::new();
+            for path in paths {
+                let path=expand_home(&path)?;
+                let public=if path.extension().is_some_and(|e|e=="pub") {path.clone()} else {PathBuf::from(format!("{}.pub",path.display()))};
+                if let Ok(key)=russh::keys::load_public_key(&public){keys.push(key);}
+                else if let Ok(key)=russh::keys::load_secret_key(&path,None){keys.push(key.public_key().clone());}
+            }
+            ensure!(!keys.is_empty(),"IdentitiesOnly=yes 需要可读取的 IdentityFile 公钥（.pub）；未发送 Agent 中的其他密钥");
+            Ok(keys)
+        }).await??)
+    } else {
+        None
+    };
     ensure!(
         host.options.agent_socket.as_deref() != Some("none"),
         "此主机已禁用 SSH Agent"
@@ -547,6 +568,9 @@ async fn authenticate_agent(handle: &mut Handle<SshHandler>, host: &HostProfile)
         };
         for identity in identities {
             if let AgentIdentity::PublicKey { key, .. } = identity {
+                if allowed.as_ref().is_some_and(|keys| !keys.contains(&key)) {
+                    continue;
+                }
                 if handle
                     .authenticate_publickey_with(&host.username, key, hash, agent)
                     .await

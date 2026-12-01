@@ -1,4 +1,22 @@
 use super::*;
+
+#[test]
+fn history_search_wraps_and_url_detection_reads_visible_cells() {
+    let engine = SharedTerminal::new(GridSize::new(40, 4));
+    engine.feed("first needle\r\nsecond\r\nthird needle\r\nfourth\r\nfifth\r\n".as_bytes());
+    assert!(engine.find("needle", true).unwrap());
+    assert_eq!(engine.selected_text().as_deref(), Some("needle"));
+    assert!(engine.find("needle", true).unwrap());
+    assert_eq!(engine.selected_text().as_deref(), Some("needle"));
+    assert!(!engine.find("absent", false).unwrap());
+    let engine = SharedTerminal::new(GridSize::new(50, 4));
+    engine.feed(b"visit https://example.com/path?q=1 now\r\n\x1b]8;;https://example.org\x1b\\linked text\x1b]8;;\x1b\\");
+    assert_eq!(
+        engine.url_at(0, 12).as_deref(),
+        Some("https://example.com/path?q=1")
+    );
+    assert_eq!(engine.url_at(1, 3).as_deref(), Some("https://example.org"));
+}
 use crate::keys::{Modifiers, TerminalKey, encode};
 
 #[test]

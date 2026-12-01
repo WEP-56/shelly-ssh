@@ -9,6 +9,7 @@ use shelly_domain::{HostProfile, demo_host_files};
 pub mod engine;
 pub mod keys;
 pub mod live;
+pub mod mouse;
 
 /// 分屏窗格槽位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

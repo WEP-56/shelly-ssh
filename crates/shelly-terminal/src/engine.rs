@@ -3,12 +3,13 @@
 use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
     grid::{Dimensions, Scroll},
-    index::{Column, Line, Point, Side},
+    index::{Boundary, Column, Direction, Line, Point, Side},
     selection::{Selection, SelectionRange, SelectionType},
     term::{
         Config, RenderableCursor, Term, TermMode,
         cell::{Cell, Flags},
         color::Colors,
+        search::RegexSearch,
     },
     vte::ansi::{ClearMode, Color, Handler, NamedColor, Processor, Rgb},
 };
@@ -112,6 +113,115 @@ impl std::fmt::Debug for TerminalSnapshot {
 }
 
 impl SharedTerminal {
+    /// Search scrollback with Alacritty's wrap-aware matcher, then expose the match as a selection.
+    pub fn find(&self, query: &str, backwards: bool) -> Result<bool, String> {
+        if query.is_empty() {
+            return Ok(false);
+        }
+        if query.len() > 512 {
+            return Err("搜索文本过长".into());
+        }
+        let literal: String = query
+            .chars()
+            .flat_map(|c| {
+                if "\\.+*?()|[]{}^$#&-~".contains(c) {
+                    vec!['\\', c]
+                } else {
+                    vec![c]
+                }
+            })
+            .collect();
+        let mut regex = RegexSearch::new(&format!("(?-i:{literal})")).map_err(|e| e.to_string())?;
+        let mut engine = self.inner.lock().expect("terminal mutex");
+        let term = &mut engine.term;
+        let direction = if backwards {
+            Direction::Left
+        } else {
+            Direction::Right
+        };
+        let range = term.selection.as_ref().and_then(|s| s.to_range(term));
+        let origin = range
+            .map(|range| {
+                if backwards {
+                    range.start.sub(term, Boundary::Grid, 1)
+                } else {
+                    range.end.add(term, Boundary::Grid, 1)
+                }
+            })
+            .unwrap_or_else(|| Point::new(Line(-(term.grid().display_offset() as i32)), Column(0)));
+        let Some(found) = term.search_next(
+            &mut regex,
+            origin,
+            direction,
+            if backwards { Side::Right } else { Side::Left },
+            None,
+        ) else {
+            return Ok(false);
+        };
+        let mut selection = Selection::new(SelectionType::Simple, *found.start(), Side::Left);
+        selection.update(*found.end(), Side::Right);
+        term.selection = Some(selection);
+        term.scroll_to_point(*found.start());
+        self.bump();
+        Ok(true)
+    }
+
+    /// Return only the visible URL under the pointer; clicking is handled explicitly by the UI.
+    pub fn url_at(&self, row: usize, col: usize) -> Option<String> {
+        let engine = self.inner.lock().ok()?;
+        let term = &engine.term;
+        let point = Point::new(
+            Line(
+                row.min(engine.size.rows as usize - 1) as i32 - term.grid().display_offset() as i32,
+            ),
+            Column(col.min(engine.size.cols as usize - 1)),
+        );
+        if let Some(link) = term.grid()[point].hyperlink() {
+            return Some(link.uri().into());
+        }
+        let mut first = point;
+        let mut last = point;
+        let delimiter = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>');
+        let mut cells = 0;
+        while cells < 2048 {
+            let previous = first.sub(term, Boundary::Grid, 1);
+            if previous > first || delimiter(term.grid()[previous].c) {
+                break;
+            }
+            if previous.line != first.line && !term.grid()[previous].flags.contains(Flags::WRAPLINE)
+            {
+                break;
+            }
+            first = previous;
+            cells += 1;
+        }
+        cells = 0;
+        while cells < 2048 {
+            let next = last.add(term, Boundary::Grid, 1);
+            if next < last || delimiter(term.grid()[next].c) {
+                break;
+            }
+            if next.line != last.line && !term.grid()[last].flags.contains(Flags::WRAPLINE) {
+                break;
+            }
+            last = next;
+            cells += 1;
+        }
+        let mut text = String::new();
+        let mut p = first;
+        loop {
+            let cell = &term.grid()[p];
+            if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                text.push(cell.c);
+            }
+            if p == last {
+                break;
+            }
+            p = p.add(term, Boundary::Grid, 1);
+        }
+        let text = text.trim_end_matches(['.', ',', ';', ':', ')', ']', '}']);
+        (text.starts_with("https://") || text.starts_with("http://")).then(|| text.into())
+    }
     pub fn new(size: GridSize) -> Self {
         let (tx, events) = mpsc::channel();
         let config = Config {

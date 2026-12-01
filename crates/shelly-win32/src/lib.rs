@@ -3,6 +3,7 @@
 //! 非 Windows 平台自动退化为空实现，保证上层 `shelly-app` 无需编写平台条件编译分支。
 
 use cpui_render::Rect;
+pub mod clipboard;
 
 /// 窗口顶栏与边框的原生命中测试区域（单位：系统逻辑像素，客户区坐标）。
 #[derive(Debug, Clone, Default)]

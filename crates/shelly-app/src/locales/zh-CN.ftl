@@ -217,3 +217,8 @@ editor-find-prev = 上一处
 editor-replace = 替换
 editor-replace-all = 全部替换
 editor-replaced = 已替换 { $count } 处
+
+terminal-paste = 粘贴
+terminal-find = 搜索终端历史
+terminal-no-match = 未找到匹配内容
+terminal-clipboard-empty = 剪贴板无可用文本或暂时被占用

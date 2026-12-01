@@ -188,6 +188,8 @@ impl AppLanguage {
 /// 用户界面与终端偏好设置。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserPreferences {
+    #[serde(default)]
+    pub window: WindowGeometry,
     pub appearance: AppearanceMode,
     pub terminal_tone: TerminalTone,
     pub compact: bool,
@@ -202,6 +204,7 @@ pub struct UserPreferences {
 impl Default for UserPreferences {
     fn default() -> Self {
         Self {
+            window: WindowGeometry::default(),
             appearance: AppearanceMode::Paper,
             terminal_tone: TerminalTone::Ink,
             compact: true,
@@ -211,6 +214,27 @@ impl Default for UserPreferences {
             sidebar_open: true,
             sftp_open: false,
             bottom_terminal_height: 190.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub maximized: bool,
+}
+impl Default for WindowGeometry {
+    fn default() -> Self {
+        Self {
+            width: 980,
+            height: 640,
+            x: None,
+            y: None,
+            maximized: false,
         }
     }
 }

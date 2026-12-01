@@ -10,6 +10,7 @@ license.workspace = true
 shelly-domain.workspace = true
 shelly-vault.workspace = true
 tempfile.workspace = true
+winit.workspace = true
 shelly-ssh.workspace = true
 shelly-terminal.workspace = true
 shelly-editor.workspace = true
