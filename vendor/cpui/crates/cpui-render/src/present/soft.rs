@@ -2,6 +2,12 @@
 //!
 //! The window system has its own copy after presenting (on Windows once GDI finishes, see
 //! `flush_copies`), except on Wayland, which may read the buffer until `wl_buffer.release`.
+//!
+//! Only the painted rectangles are handed over where the system keeps the rest of the window: on
+//! Windows, whose compositor keeps covered parts, and on Wayland. Windows still presents everything
+//! when it has marked part of the window for repainting, such as after its compositor restarts.
+//! An X server without a compositor drops covered parts and asks for a redraw without saying
+//! where, so X11 hands over the whole window.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -12,6 +18,7 @@ use winit::window::Window;
 
 use crate::Instant;
 use crate::draw::canvas::{Canvas, IRect};
+use crate::region::{self, Region};
 
 /// Idle time before releasing the buffer; longer than the caret blink.
 const RELEASE_IDLE: Duration = Duration::from_secs(2);
@@ -29,6 +36,8 @@ pub(crate) struct Presenter {
     presented: Option<Instant>,
     /// False on Wayland.
     releasable: bool,
+    /// Whether the system keeps what is not presented; false on X11.
+    partial: bool,
 }
 
 impl Presenter {
@@ -39,9 +48,9 @@ impl Presenter {
         let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
         let surface =
             softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
-        let wayland = window
-            .window_handle()
-            .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)));
+        let raw = window.window_handle().map(|handle| handle.as_raw());
+        let wayland = matches!(raw, Ok(RawWindowHandle::Wayland(_)));
+        let x11 = matches!(raw, Ok(RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)));
         let mut presenter = Self {
             context,
             window: window.clone(),
@@ -50,6 +59,7 @@ impl Presenter {
             height: 0,
             presented: None,
             releasable: !wayland,
+            partial: !x11,
         };
         let size = super::surface_size(window);
         presenter.resize(size.width, size.height, window.scale_factor());
@@ -71,12 +81,12 @@ impl Presenter {
 
     /// Draws into the window buffer (stride equals width) and presents it.
     ///
-    /// The second argument of `paint` is the buffer's age, `None` if unknown; what it returns is
-    /// unused here. Always returns
-    /// `true`, even when no buffer was available, as retrying would not help.
+    /// The second argument of `paint` is the buffer's age, `None` if unknown; it returns the
+    /// painted region, `None` for all of it. Always returns `true`, even when no buffer was
+    /// available, as retrying would not help.
     pub(crate) fn frame(
         &mut self,
-        paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<IRect>,
+        paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<Region>,
     ) -> bool {
         let (width, height) = (self.width as usize, self.height as usize);
         if self.surface.is_none() {
@@ -94,13 +104,19 @@ impl Presenter {
         if buffer.len() != width * height {
             return true;
         }
+        let partial = self.partial && !invalidated(&self.window);
         // Buffer age; 0 means unknown.
         let age = u32::from(buffer.age());
-        let _ = paint(
+        let painted = paint(
             Canvas::new(&mut buffer[..], width, height, width),
             (age > 0).then_some(age),
         );
-        let _ = buffer.present();
+        let mut rects = [UNSET; region::MAX];
+        let size = (self.width, self.height);
+        let _ = match damage(painted.filter(|_| partial), size, &mut rects) {
+            Some(rects) => buffer.present_with_damage(rects),
+            None => buffer.present(),
+        };
         flush_copies();
         self.presented = Some(Instant::now());
         true
@@ -152,6 +168,65 @@ fn flush_copies() {
 #[cfg(not(windows))]
 fn flush_copies() {}
 
+/// Whether the system has marked part of the window for repainting. winit reports the redraw
+/// before clearing the mark, so the frame drawn for it still sees it.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn invalidated(window: &Window) -> bool {
+    let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) else {
+        return false;
+    };
+    // SAFETY: the handle is the live window's; a null rectangle only asks whether a mark exists.
+    unsafe {
+        windows_sys::Win32::Graphics::Gdi::GetUpdateRect(
+            handle.hwnd.get() as _,
+            std::ptr::null_mut(),
+            0,
+        ) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn invalidated(_window: &Window) -> bool {
+    false
+}
+
+/// A placeholder for [`damage`] to overwrite.
+const UNSET: softbuffer::Rect = softbuffer::Rect {
+    x: 0,
+    y: 0,
+    width: NonZeroU32::MIN,
+    height: NonZeroU32::MIN,
+};
+
+/// The parts of a `size` buffer to present after painting `painted`, written to `out`; `None`
+/// for all of it.
+///
+/// Nothing painted means the system asked for the frame, perhaps to restore covered parts.
+fn damage(
+    painted: Option<Region>,
+    (width, height): (u32, u32),
+    out: &mut [softbuffer::Rect; region::MAX],
+) -> Option<&[softbuffer::Rect]> {
+    let all = IRect::new(0, 0, width as i32, height as i32);
+    let mut count = 0;
+    for rect in painted?.iter().map(|rect| rect.intersect(all)) {
+        if !rect.is_empty() {
+            out[count] = softbuffer::Rect {
+                x: rect.x0 as u32,
+                y: rect.y0 as u32,
+                width: nonzero(rect.width() as u32),
+                height: nonzero(rect.height() as u32),
+            };
+            count += 1;
+        }
+    }
+    (count > 0).then(|| &out[..count])
+}
+
 fn nonzero(value: u32) -> NonZeroU32 {
     NonZeroU32::new(value).expect("the caller guarantees a nonzero value")
 }
+
+#[cfg(test)]
+mod tests;

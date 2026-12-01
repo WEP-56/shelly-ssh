@@ -5,7 +5,8 @@
 
 use crate::draw::canvas::IRect;
 
-const MAX: usize = 3;
+/// Most rectangles a region holds.
+pub(crate) const MAX: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Region {

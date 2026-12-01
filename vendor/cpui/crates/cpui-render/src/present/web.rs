@@ -1,4 +1,4 @@
-//! Presentation to a browser canvas with `putImageData`, sending only the painted rectangle.
+//! Presentation to a browser canvas with `putImageData`, sending only the painted rectangles.
 //!
 //! `softbuffer` converts and uploads the whole buffer on every frame, which costs more than the
 //! drawing itself.
@@ -13,6 +13,7 @@ use winit::window::Window;
 
 use crate::Instant;
 use crate::draw::canvas::{Canvas, IRect};
+use crate::region::Region;
 
 /// Largest conversion buffer kept between frames; small repaints reuse it.
 const KEPT_BYTES: usize = 256 << 10;
@@ -60,7 +61,7 @@ pub(crate) struct Presenter {
     context: CanvasRenderingContext2d,
     /// `0xAARRGGBB` pixels, kept between frames.
     pixels: Vec<u32>,
-    /// The painted rectangle as the RGBA bytes `ImageData` takes.
+    /// A painted rectangle as the RGBA bytes `ImageData` takes.
     rgba: Vec<u8>,
     /// At least 1, in physical pixels.
     width: u32,
@@ -121,16 +122,30 @@ impl Presenter {
     /// `true`.
     pub(crate) fn frame(
         &mut self,
-        paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<IRect>,
+        paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<Region>,
     ) -> bool {
         let (width, height) = (self.width as usize, self.height as usize);
         let all = IRect::new(0, 0, width as i32, height as i32);
         let age = self.presented.then_some(1);
         let painted = paint(Canvas::new(&mut self.pixels, width, height, width), age);
-        let rect = painted.map_or(all, |rect| rect.intersect(all));
-        if rect.is_empty() {
-            return true;
+        let mut whole = Region::EMPTY;
+        whole.add(all);
+        for &rect in painted.as_ref().unwrap_or(&whole).iter() {
+            self.send(rect.intersect(all));
         }
+        // A whole frame's bytes would double what each canvas holds on to.
+        if self.rgba.capacity() > KEPT_BYTES {
+            self.rgba = Vec::new();
+        }
+        true
+    }
+
+    /// Sends one painted rectangle of the buffer to the canvas.
+    fn send(&mut self, rect: IRect) {
+        if rect.is_empty() {
+            return;
+        }
+        let width = self.width as usize;
         let (w, h) = (rect.width(), rect.height());
         self.rgba.clear();
         self.rgba.resize(w * h * 4, 0);
@@ -150,11 +165,6 @@ impl Presenter {
             let _ = self.context.put_image_data(&image, f64::from(rect.x0), f64::from(rect.y0));
             self.presented = true;
         }
-        // A whole frame's bytes would double what each canvas holds on to.
-        if self.rgba.capacity() > KEPT_BYTES {
-            self.rgba = Vec::new();
-        }
-        true
     }
 
     /// Never: the buffer holds the previous frame, which partial redraws need.

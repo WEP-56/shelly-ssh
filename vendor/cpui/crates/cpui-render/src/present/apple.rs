@@ -20,7 +20,8 @@ use objc2_quartz_core::{CALayer, CATransaction, kCAGravityTopLeft};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
-use crate::draw::canvas::{Canvas, IRect};
+use crate::draw::canvas::Canvas;
+use crate::region::Region;
 
 /// `kCVPixelFormatType_32BGRA`, matching a little-endian `0xAARRGGBB`.
 const PIXEL_FORMAT_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
@@ -218,7 +219,7 @@ impl Presenter {
     /// Panics if the `IOSurface` base address is not aligned for `u32`, which should not happen.
     pub(crate) fn frame(
         &mut self,
-        paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<IRect>,
+        paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<Region>,
     ) -> bool {
         let Some(index) = self.acquire() else {
             return false;

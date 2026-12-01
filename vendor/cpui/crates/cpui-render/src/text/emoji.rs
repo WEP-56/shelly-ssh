@@ -226,21 +226,27 @@ pub enum Unit<'a> {
 
 /// Splits `text` into drawing units.
 pub fn units(text: &str) -> impl Iterator<Item = Unit<'_>> {
+    indexed_units(text).map(|(_, unit)| unit)
+}
+
+/// Splits text into drawing units with their starting byte offsets.
+pub(crate) fn indexed_units(text: &str) -> impl Iterator<Item = (usize, Unit<'_>)> {
     let mut chars = text.char_indices().peekable();
     std::iter::from_fn(move || {
         let (start, c) = chars.next()?;
         if !chars.peek().is_some_and(|&(_, next)| may_join(c, next)) {
-            return Some(Unit::Char(c));
+            return Some((start, Unit::Char(c)));
         }
         let len = sequence_len(text[start..].chars());
         let mut end = start + c.len_utf8();
         for _ in 1..len {
             end += chars.next().map_or(0, |(_, c)| c.len_utf8());
         }
-        Some(match len {
+        let unit = match len {
             1 => Unit::Char(c),
             _ => Unit::Sequence(&text[start..end]),
-        })
+        };
+        Some((start, unit))
     })
 }
 

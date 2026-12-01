@@ -21,7 +21,7 @@ pub(crate) fn font_covering(
         typographic_subfamily: Some(subfamily),
     };
     let glyphs: Vec<_> = chars.iter().map(|&c| (c, 500, None)).collect();
-    build(&names, weight, italic, &glyphs)
+    build(&names, weight, italic, &glyphs, &[])
 }
 
 /// Returns a regular test font with the given `(char, advance, [x0, y0, x1, y1])` rectangles in
@@ -34,7 +34,22 @@ pub(crate) fn font_with_glyphs(family: &str, glyphs: &[(char, u16, [i16; 4])]) -
         typographic_subfamily: Some("Regular"),
     };
     let entries: Vec<_> = glyphs.iter().map(|&(c, adv, r)| (c, adv, Some(r))).collect();
-    build(&names, 400, false, &entries)
+    build(&names, 400, false, &entries, &[])
+}
+
+/// Returns a 500-unit font with signed kerning adjustments for the given pairs.
+pub(crate) fn font_with_kerning(family: &str, chars: &str, pairs: &[(char, char, i16)]) -> Vec<u8> {
+    let names = Names {
+        family,
+        subfamily: "Regular",
+        typographic_family: Some(family),
+        typographic_subfamily: Some("Regular"),
+    };
+    let glyphs: Vec<_> = chars
+        .chars()
+        .map(|c| (c, 500, (c != ' ').then_some([0, 0, 450, 700])))
+        .collect();
+    build(&names, 400, false, &glyphs, pairs)
 }
 
 /// A face's names: the legacy family of up to four styles, and the typographic names of the whole
@@ -48,7 +63,7 @@ pub(crate) struct Names<'a> {
 
 /// Returns a minimal TrueType font named by `names`, without characters.
 pub(crate) fn named(names: &Names<'_>, weight: u16, italic: bool) -> Vec<u8> {
-    build(names, weight, italic, &[])
+    build(names, weight, italic, &[], &[])
 }
 
 fn build(
@@ -56,6 +71,7 @@ fn build(
     weight: u16,
     italic: bool,
     glyphs: &[(char, u16, Option<[i16; 4]>)],
+    pairs: &[(char, char, i16)],
 ) -> Vec<u8> {
     let bold = weight >= 600;
     let mut sorted = glyphs.to_vec();
@@ -77,6 +93,9 @@ fn build(
         (b"name", name(names)),
         (b"post", post()),
     ];
+    if !pairs.is_empty() {
+        tables.push((b"kern", kern(&chars, pairs)));
+    }
     tables.sort_by_key(|(tag, _)| *tag);
 
     let count = tables.len() as u16;
@@ -105,6 +124,36 @@ fn build(
     }
     out.extend_from_slice(&body);
     out
+}
+
+/// Builds a horizontal format 0 `kern` subtable.
+fn kern(chars: &[char], pairs: &[(char, char, i16)]) -> Vec<u8> {
+    let id = |c| chars.binary_search(&c).unwrap() as u16 + 1;
+    let mut pairs: Vec<_> = pairs.iter().map(|&(a, b, value)| (id(a), id(b), value)).collect();
+    pairs.sort_unstable();
+    let count = pairs.len() as u16;
+    let selector = count.ilog2() as u16;
+    let search = 6 << selector;
+    let mut table = Vec::new();
+    for value in [
+        0,
+        1,
+        0,
+        14 + 6 * count,
+        1,
+        count,
+        search,
+        selector,
+        6 * count - search,
+    ] {
+        be16(&mut table, value);
+    }
+    for (a, b, value) in pairs {
+        be16(&mut table, a);
+        be16(&mut table, b);
+        be16(&mut table, value as u16);
+    }
+    table
 }
 
 /// Returns a minimal TrueType collection.

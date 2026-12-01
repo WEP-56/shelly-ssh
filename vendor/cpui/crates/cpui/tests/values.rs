@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Driver, center};
-use cpui::accesskit::Role;
+use cpui::accesskit::{Action, ActionData, ActionRequest, Role, TreeId};
 use cpui::{App, Key, TableColumn, Ui};
 
 struct Numbers<N> {
@@ -22,7 +22,9 @@ impl<N: cpui::Num + 'static> App for Numbers<N> {
                     .when_some(self.step, |slider, step| slider.step(step))
                     .changed()
             } else {
-                ui.number_input(&mut self.value, self.range.clone()).changed()
+                ui.number_input(&mut self.value, self.range.clone())
+                    .aria_label("Value")
+                    .changed()
             };
             self.changes += u32::from(changed);
         });
@@ -42,6 +44,37 @@ fn numbers<N: cpui::Num + 'static>(
         changes: 0,
     };
     Driver::with_size(app, 320.0, 100.0)
+}
+
+#[test]
+fn assistive_numeric_values_update_number_inputs() {
+    fn set<N: cpui::Num + 'static>(d: &mut Driver<Numbers<N>>, value: f64) -> bool {
+        let accepted = d.ctx.accessibility_action(ActionRequest {
+            action: Action::SetValue,
+            target_tree: TreeId::ROOT,
+            target_node: d.id(Role::SpinButton, "Value"),
+            data: Some(ActionData::NumericValue(value)),
+        });
+        d.frame();
+        accepted
+    }
+
+    let mut d = numbers(3_i32, 0..=10, false);
+    assert!(set(&mut d, 7.0));
+    assert_eq!((d.app.value, d.app.changes), (7, 1));
+    assert!(set(&mut d, 12.0));
+    assert_eq!(d.app.value, 10);
+    assert!(!set(&mut d, f64::NAN));
+    assert_eq!(d.app.changes, 2);
+
+    let mut d = numbers(0.0_f64, 0.0..=10.0, false);
+    assert!(set(&mut d, 2.75));
+    assert_eq!(d.app.value, 2.75);
+
+    let mut d = numbers(0_u64, 0..=u64::MAX, false);
+    let big = 1_u64 << 60;
+    assert!(set(&mut d, big as f64));
+    assert_eq!(d.app.value, big);
 }
 
 #[test]

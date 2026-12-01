@@ -187,17 +187,7 @@ impl Fonts {
             return hit;
         }
         let (slot, glyph) = self.resolve(kind, italic, c);
-        let result = if glyph == 0 || self.is_emoji_slot(slot) {
-            (slot, glyph, 0)
-        } else if let Some(other) = self.weighted(slot, step)
-            && let Some(face) = self.face(other)
-            && let other_glyph = face.font().charmap().map(c)
-            && other_glyph != 0
-        {
-            (other, other_glyph, 0)
-        } else {
-            (slot, glyph, step.max(0) as u8)
-        };
+        let result = self.weight_glyph(slot, glyph, step, c);
         if bold && (c as u32) < 128 {
             self.ascii_bold[variant][c as usize] = Some(result);
         } else {
@@ -207,6 +197,27 @@ impl Fonts {
             self.resolved_weighted.insert((variant as u8, step, c), result);
         }
         result
+    }
+
+    /// Applies a weight step to a glyph in a selected font.
+    pub(crate) fn weight_glyph(
+        &mut self,
+        slot: u8,
+        glyph: u16,
+        step: i8,
+        c: char,
+    ) -> (u8, u16, u8) {
+        if glyph == 0 || self.is_emoji_slot(slot) {
+            (slot, glyph, 0)
+        } else if let Some(other) = self.weighted(slot, step)
+            && let Some(face) = self.face(other)
+            && let other_glyph = face.font().charmap().map(c)
+            && other_glyph != 0
+        {
+            (other, other_glyph, 0)
+        } else {
+            (slot, glyph, step.max(0) as u8)
+        }
     }
 
     /// Returns the slot of `slot`'s font at `step` hundreds of weight units from it, opening it

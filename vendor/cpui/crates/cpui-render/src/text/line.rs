@@ -2,11 +2,15 @@
 //!
 //! Complex text (see [`is_complex`]) goes through here. Other left-to-right text (digits,
 //! punctuation, CJK, emoji) is laid out per character.
+//!
+//! Eligible left-to-right pieces are shaped in cached words and individual spaces. Kerning
+//! across an ASCII space is not applied in those pieces.
 
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
-use swash::shape::Direction as ShapeDirection;
+use swash::shape::{Direction as ShapeDirection, ShapeContext};
 use swash::text::{BidiClass, Category, Codepoint, Script};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
@@ -14,10 +18,13 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::text::emoji as sequence;
 
 use crate::FontKind;
-use crate::cache::FastMap;
+use crate::cache::{FastMap, FxHasher, Generations};
 use crate::text::FontStyle;
+use crate::text::font::Face;
 use crate::text::glyphs::GlyphCache;
 use crate::text::glyphs::widening;
+use crate::text::punctuation::{Glyph, PunctuationContext, contextual, is_cjk};
+use crate::text::squeeze::{self, Mark};
 
 /// The direction of a paragraph: the order in which its text runs.
 ///
@@ -89,6 +96,7 @@ fn complex_char(c: char) -> bool {
 }
 
 /// A glyph of a shaped line, in logical pixels.
+#[cfg_attr(test, derive(PartialEq))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LineGlyph {
     pub(crate) slot: u8,
@@ -102,6 +110,7 @@ pub(crate) struct LineGlyph {
 }
 
 /// An indivisible piece of the source text and its place in the line.
+#[cfg_attr(test, derive(PartialEq))]
 #[derive(Debug, Clone)]
 pub(crate) struct LineCluster {
     /// Byte range in the source.
@@ -154,6 +163,13 @@ pub(crate) struct ShapedLine {
     /// Paragraph direction.
     pub(crate) dir: Direction,
     pub(crate) width: f32,
+    /// The fonts chosen for punctuation from the surrounding text, by byte position. Another
+    /// context reuses the line only if it chooses the same.
+    context: Box<[(u32, Option<Glyph>)]>,
+    /// Whether the line was shaped with its own text as the context.
+    own_context: bool,
+    /// The mark placed last, which may be squeezed against the text after the line.
+    pub(crate) last: Option<Mark>,
     /// Left to right.
     pub(crate) glyphs: Vec<LineGlyph>,
     /// Left to right.
@@ -180,11 +196,14 @@ pub(crate) struct LineCache {
     generations: [Generation; 2],
     /// Lines, not texts, so one text at many sizes (animation) is bounded too.
     count: usize,
+    /// Reusable shapes shared by lines and font sizes.
+    words: WordCache,
 }
 
 impl LineCache {
     /// Starts a frame, rotating if the new generation holds more than [`LINE_ENTRIES`] lines.
     pub(crate) fn new_frame(&mut self) {
+        self.words.0.new_frame();
         if self.count > LINE_ENTRIES {
             self.rotate();
         }
@@ -274,7 +293,13 @@ impl ShapedLine {
 }
 
 /// A run of one font and script: byte range, slot, script.
-type Piece = (Range<usize>, u8, Script);
+struct Piece {
+    range: Range<usize>,
+    slot: u8,
+    script: Script,
+    /// Synthesis for contextual glyphs already resolved at their requested weight.
+    widen: Option<u8>,
+}
 
 /// Part of a bidi run, by byte range: text or an emoji sequence.
 enum Segment {
@@ -282,8 +307,189 @@ enum Segment {
     Emoji(Range<usize>),
 }
 
-/// A cluster from swash: byte range and glyphs (ID, x offset, y offset, advance).
-type RawCluster = (Range<u32>, Vec<(u16, f32, f32, f32)>);
+/// A shaped glyph's ID, x offset, y offset and advance.
+type RawGlyph = (u16, f32, f32, f32);
+
+/// A cluster with source and glyph ranges relative to the fragment.
+struct RawCluster {
+    /// Bytes covered in the UTF-8 source.
+    source: Range<u32>,
+    /// Glyphs in the fragment's shared buffer.
+    glyphs: Range<usize>,
+    /// First character, for drawing and squeezing.
+    base: char,
+    /// Last character, for squeezing against the next cluster.
+    last: char,
+    /// Whether missing glyphs can be placeholders for selectors and joiners.
+    marked: bool,
+}
+
+/// Shape data stored contiguously so placement needs no per-cluster allocations.
+#[derive(Default)]
+struct RawShape {
+    /// Clusters and their ranges in the source and glyph buffers.
+    clusters: Vec<RawCluster>,
+    /// Glyphs referenced by the clusters.
+    glyphs: Vec<RawGlyph>,
+}
+
+/// The soft byte limit per generation, with fourfold slack during a frame.
+const WORD_CACHE_BYTES: usize = 2 << 20;
+
+/// Longer words are shaped directly to keep single entries small.
+const MAX_CACHED_WORD_BYTES: usize = 256;
+
+/// Shaping settings for left-to-right words. A slot fixes the face and its variation coordinates.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct WordStyle {
+    /// The selected slot after weight resolution.
+    slot: u8,
+    /// The script passed to the shaper.
+    script: Script,
+    /// The value of both the `liga` and `calt` features.
+    ligatures: u16,
+}
+
+/// A word in font units, with its original inputs to check hash collisions.
+struct CachedWord {
+    /// Font and shaping features.
+    style: WordStyle,
+    /// The UTF-8 source, including a space when shaped on its own.
+    text: Box<str>,
+    /// Shape with byte ranges relative to the word.
+    shape: Rc<RawShape>,
+}
+
+/// Two generations of word shapes, keyed by the hash of the settings and UTF-8 text.
+struct WordCache(Generations<u64, CachedWord>);
+
+impl Default for WordCache {
+    /// Creates an empty cache with per-frame rotation and a hard byte limit.
+    fn default() -> Self {
+        Self(Generations::per_frame(WORD_CACHE_BYTES))
+    }
+}
+
+impl WordCache {
+    /// Returns the shape of a left-to-right word in font units.
+    fn get(
+        &mut self,
+        shaper: &mut ShapeContext,
+        face: &Face,
+        style: WordStyle,
+        text: &str,
+    ) -> Rc<RawShape> {
+        let mut shape =
+            || shape_clusters(shaper, face, style, ShapeDirection::LeftToRight, 0.0, text);
+        if text.len() > MAX_CACHED_WORD_BYTES {
+            return Rc::new(shape());
+        }
+        let mut hasher = FxHasher::default();
+        style.hash(&mut hasher);
+        text.hash(&mut hasher);
+        let entry = self.0.get_or_insert_with(
+            hasher.finish(),
+            |word| {
+                word.text.len()
+                    + std::mem::size_of::<(u64, CachedWord)>()
+                    + std::mem::size_of::<RawShape>()
+                    + word.shape.clusters.capacity() * std::mem::size_of::<RawCluster>()
+                    + word.shape.glyphs.capacity() * std::mem::size_of::<RawGlyph>()
+            },
+            || CachedWord {
+                style,
+                text: text.into(),
+                shape: Rc::new(shape()),
+            },
+        );
+        if entry.style == style && *entry.text == *text {
+            entry.shape.clone()
+        } else {
+            Rc::new(shape())
+        }
+    }
+}
+
+/// Shapes one fragment with ranges relative to its start.
+fn shape_clusters(
+    shaper: &mut ShapeContext,
+    face: &Face,
+    style: WordStyle,
+    direction: ShapeDirection,
+    size: f32,
+    text: &str,
+) -> RawShape {
+    let mut shaper = shaper
+        .builder(face.font())
+        .script(style.script)
+        .direction(direction)
+        .size(size)
+        .normalized_coords(&face.coords)
+        .features([("liga", style.ligatures), ("calt", style.ligatures)])
+        .build();
+    shaper.add_str(text);
+    let mut shape = RawShape::default();
+    shaper.shape_with(|c| {
+        let start = shape.glyphs.len();
+        shape.glyphs.extend(c.glyphs.iter().map(|g| (g.id, g.x, g.y, g.advance)));
+        let cluster = &text[c.source.to_range()];
+        shape.clusters.push(RawCluster {
+            source: c.source.start..c.source.end,
+            glyphs: start..shape.glyphs.len(),
+            base: cluster.chars().next().unwrap_or(' '),
+            last: cluster.chars().next_back().unwrap_or(' '),
+            marked: cluster.chars().any(sequence::ignorable),
+        });
+    });
+    shape
+}
+
+/// Whether a character needs to be shaped with its neighbours.
+fn needs_whole_piece(c: char) -> bool {
+    complex_char(c)
+        || matches!(
+            c.properties().category(),
+            Category::NonspacingMark
+                | Category::EnclosingMark
+                | Category::SpacingMark
+                | Category::Format
+        )
+}
+
+/// Yields spaces separately. Han, Hiragana and Katakana pieces yield individual characters.
+fn words(text: &str, individual: bool) -> impl Iterator<Item = (usize, &str)> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let rest = &text[at..];
+        let first = rest.chars().next()?;
+        let len = if individual || first == ' ' {
+            first.len_utf8()
+        } else {
+            rest.find(' ').unwrap_or(rest.len())
+        };
+        let start = at;
+        at += len;
+        Some((start, &rest[..len]))
+    })
+}
+
+/// Position and squeezing state shared by all fragments of a line.
+struct Placement<'a> {
+    /// The source used for font selection and shaping.
+    text: &'a str,
+    context: PunctuationContext<'a>,
+    start: usize,
+    /// Quantised size in logical pixels.
+    size: f32,
+    /// Current horizontal position.
+    pen: f32,
+    /// Last punctuation glyph in left-to-right order.
+    prev: Option<Mark>,
+    /// Fonts chosen from the surrounding text, for [`ShapedLine::context`].
+    decisions: Vec<(u32, Option<Glyph>)>,
+    /// Glyphs and clusters already placed.
+    line: ShapedLine,
+}
 
 impl GlyphCache {
     /// Passes the clusters of `text`, shaped as one line in direction `dir`, to `each`, from
@@ -315,20 +521,27 @@ impl GlyphCache {
         text: &str,
         dir: Option<Direction>,
     ) -> Rc<ShapedLine> {
+        self.line_in((kind, style, size), text, (text, 0), dir)
+    }
+
+    pub(crate) fn line_in(
+        &mut self,
+        (kind, style, size): (FontKind, FontStyle, f32),
+        text: &str,
+        (context, start): (&str, usize),
+        dir: Option<Direction>,
+    ) -> Rc<ShapedLine> {
         let (quarters, size) = crate::text::quantize(size);
         let params = (kind, style, quarters, dir);
-        let find = |v: &Vec<(LineParams, Rc<ShapedLine>)>| {
-            v.iter().find(|(p, _)| *p == params).map(|(_, l)| l.clone())
-        };
-        if let Some(found) = self.lines.generations[0].get(text).and_then(find) {
+        if let Some(found) = self.cached_line(0, params, text, (context, start)) {
             return found;
         }
         if self.lines.count >= LINE_HARD_LIMIT {
             self.lines.rotate();
         }
-        let line = match self.lines.generations[1].get(text).and_then(find) {
+        let line = match self.cached_line(1, params, text, (context, start)) {
             Some(kept) => kept,
-            None => Rc::new(self.shape_line(kind, style, size, text, dir)),
+            None => Rc::new(self.shape_line((kind, style, size), text, (context, start), dir)),
         };
         let entry = self.lines.generations[0].entry(text.into()).or_default();
         entry.push((params, line.clone()));
@@ -336,62 +549,157 @@ impl GlyphCache {
         line
     }
 
+    /// Returns a line of `generation` shaped from `text` with `params` whose punctuation fonts
+    /// hold in `context`.
+    fn cached_line(
+        &mut self,
+        generation: usize,
+        params: LineParams,
+        text: &str,
+        (context, start): (&str, usize),
+    ) -> Option<Rc<ShapedLine>> {
+        let whole = text.len() == context.len();
+        let mut index = 0;
+        loop {
+            let line = {
+                let (found, line) = self.lines.generations[generation].get(text)?.get(index)?;
+                index += 1;
+                if *found != params {
+                    continue;
+                }
+                line.clone()
+            };
+            if line.context.is_empty() || (whole && line.own_context) {
+                return Some(line);
+            }
+            let (kind, style, ..) = params;
+            let mut punctuation = PunctuationContext::new(context);
+            let same = line.context.iter().all(|&(at, glyph)| {
+                let at = at as usize;
+                text[at..].chars().next().is_some_and(|c| {
+                    punctuation.glyph(&mut self.fonts, (kind, style), start + at, c) == glyph
+                })
+            });
+            if same {
+                return Some(line);
+            }
+        }
+    }
+
     fn shape_line(
         &mut self,
-        kind: FontKind,
-        style: FontStyle,
-        size: f32,
+        (kind, style, size): (FontKind, FontStyle, f32),
         text: &str,
+        (context, start): (&str, usize),
         dir: Option<Direction>,
     ) -> ShapedLine {
-        let level = dir.map(|d| {
-            if d.is_rtl() {
-                Level::rtl()
+        let mut placement = Placement {
+            text,
+            context: PunctuationContext::new(context),
+            start,
+            size,
+            pen: 0.0,
+            prev: None,
+            decisions: Vec::new(),
+            line: ShapedLine::default(),
+        };
+        if dir != Some(Direction::Rtl) && text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+            // Printable ASCII in an LTR paragraph has one bidi run and no emoji sequences.
+            placement.line.glyphs.reserve(text.len());
+            placement.line.clusters.reserve(text.len());
+            if let Some(piece) = self.ascii_piece((kind, style.italic), text) {
+                self.shape_piece((kind, style), &piece, false, &mut placement);
             } else {
-                Level::ltr()
+                self.shape_text((kind, style), 0..text.len(), false, &mut placement);
             }
-        });
-        let info = BidiInfo::new(text, level);
-        let mut line = ShapedLine {
-            dir: match info.paragraphs.first() {
+        } else {
+            let level = dir.map(|d| {
+                if d.is_rtl() {
+                    Level::rtl()
+                } else {
+                    Level::ltr()
+                }
+            });
+            let info = BidiInfo::new(text, level);
+            placement.line.dir = match info.paragraphs.first() {
                 Some(p) if p.level.is_rtl() => Direction::Rtl,
                 Some(_) => Direction::Ltr,
                 None => dir.unwrap_or_default(),
-            },
-            ..ShapedLine::default()
-        };
-        let mut pen = 0.0;
-        // Previous character for punctuation squeezing, tracked in left-to-right runs only.
-        let mut prev = None;
-        for para in &info.paragraphs {
-            let (levels, runs) = info.visual_runs(para, para.range.clone());
-            for run in runs {
-                let rtl = levels[run.start].is_rtl();
-                let face = (kind, style, size);
-                let segments = self.segments(text, run);
-                for i in 0..segments.len() {
-                    match &segments[if rtl { segments.len() - 1 - i } else { i }] {
-                        Segment::Emoji(range) => {
-                            pen =
-                                self.place_sequence(size, text, range.clone(), rtl, pen, &mut line);
-                            prev = None;
-                        }
-                        Segment::Text(range) => {
-                            let pieces = self.pieces((kind, style.italic), text, range.clone());
-                            for i in 0..pieces.len() {
-                                let piece = &pieces[if rtl { pieces.len() - 1 - i } else { i }];
-                                let at = (rtl, pen);
-                                pen = self.shape_piece(face, text, piece, at, &mut prev, &mut line);
+            };
+            for para in &info.paragraphs {
+                let (levels, runs) = info.visual_runs(para, para.range.clone());
+                for run in runs {
+                    let rtl = levels[run.start].is_rtl();
+                    let segments = self.segments(text, run);
+                    for i in 0..segments.len() {
+                        match &segments[if rtl { segments.len() - 1 - i } else { i }] {
+                            Segment::Emoji(range) => {
+                                placement.pen = self.place_sequence(
+                                    size,
+                                    text,
+                                    range.clone(),
+                                    rtl,
+                                    placement.pen,
+                                    &mut placement.line,
+                                );
+                                placement.prev = None;
+                            }
+                            Segment::Text(range) => {
+                                self.shape_text((kind, style), range.clone(), rtl, &mut placement);
                             }
                         }
                     }
                 }
             }
         }
-        line.width = pen;
+        let mut line = placement.line;
+        line.width = placement.pen;
+        line.context = placement.decisions.into_boxed_slice();
+        line.own_context = text.len() == context.len();
+        line.last = placement.prev;
         line.glyphs.shrink_to_fit();
         line.clusters.shrink_to_fit();
         line
+    }
+
+    /// Finds a single-font piece by resolving each distinct printable ASCII byte once.
+    fn ascii_piece(&mut self, (kind, italic): (FontKind, bool), text: &str) -> Option<Piece> {
+        let first = text.bytes().next()?;
+        let slot = self.fonts.resolve(kind, italic, char::from(first)).0;
+        let mut seen = [false; 128];
+        seen[usize::from(first)] = true;
+        let mut latin = first.is_ascii_alphabetic();
+        for b in text.bytes() {
+            if !seen[usize::from(b)] {
+                seen[usize::from(b)] = true;
+                if self.fonts.resolve(kind, italic, char::from(b)).0 != slot {
+                    return None;
+                }
+                latin |= b.is_ascii_alphabetic();
+            }
+        }
+        let script = if latin { Script::Latin } else { Script::Common };
+        Some(Piece {
+            range: 0..text.len(),
+            slot,
+            script,
+            widen: None,
+        })
+    }
+
+    /// Places the font and script pieces of one bidi text segment.
+    fn shape_text(
+        &mut self,
+        (kind, style): (FontKind, FontStyle),
+        range: Range<usize>,
+        rtl: bool,
+        placement: &mut Placement<'_>,
+    ) {
+        let pieces = self.pieces((kind, style), placement, range);
+        for i in 0..pieces.len() {
+            let piece = &pieces[if rtl { pieces.len() - 1 - i } else { i }];
+            self.shape_piece((kind, style), piece, rtl, placement);
+        }
     }
 
     /// Splits `run` into text and composed emoji sequences, in logical order, as per-character
@@ -453,22 +761,34 @@ impl GlyphCache {
 
     /// Splits `run` by font and script, in logical order.
     ///
-    /// Marks and format characters follow the preceding one; script-neutral characters stay in
-    /// the current piece if its font has them.
+    /// Marks and format characters follow the preceding one. Ambiguous-width punctuation uses
+    /// the same bounded quote and neighbour rules as unshaped text. Other script-neutral
+    /// characters stay in the current piece if its font has them, except after CJK text, where
+    /// they take the first font that has them.
     fn pieces(
         &mut self,
-        (kind, italic): (FontKind, bool),
-        text: &str,
+        (kind, style): (FontKind, FontStyle),
+        placement: &mut Placement<'_>,
         run: Range<usize>,
     ) -> Vec<Piece> {
         let mut pieces: Vec<Piece> = Vec::new();
-        for (i, c) in text[run.clone()].char_indices() {
+        let mut cjk_piece = false;
+        // Monospaced text keeps its own punctuation, as per-character layout does.
+        let mono = self.fonts.monospaced(kind);
+        for (i, c) in placement.text[run.clone()].char_indices() {
             let at = run.start + i;
             let end = at + c.len_utf8();
             let props = c.properties();
             let script = props.script();
             let common = matches!(script, Script::Common | Script::Inherited);
-            if let Some((range, slot, piece_script)) = pieces.last_mut() {
+            let contextual = contextual(c) && !mono;
+            if let Some(Piece {
+                range,
+                slot,
+                script: piece_script,
+                widen,
+            }) = pieces.last_mut()
+            {
                 let attached = matches!(
                     props.category(),
                     Category::NonspacingMark
@@ -477,61 +797,105 @@ impl GlyphCache {
                         | Category::Format
                 );
                 let kept = common
+                    && !contextual
+                    && !cjk_piece
+                    && widen.is_none()
                     && self.fonts.face(*slot).is_some_and(|f| f.font().charmap().map(c) != 0);
                 if attached || kept {
+                    if kept
+                        && !c.is_ascii()
+                        && matches!(piece_script, Script::Common | Script::Inherited)
+                    {
+                        cjk_piece = is_cjk(c, props);
+                    }
                     range.end = end;
                     continue;
                 }
-                let (next, _) = self.fonts.resolve(kind, italic, c);
-                let same_script = common || *piece_script == script;
-                if next == *slot && same_script {
-                    range.end = end;
-                    continue;
-                }
-                if next == *slot && matches!(piece_script, Script::Common | Script::Inherited) {
-                    *piece_script = script;
-                    range.end = end;
-                    continue;
-                }
-                pieces.push((at..end, next, script));
-            } else {
-                let (slot, _) = self.fonts.resolve(kind, italic, c);
-                pieces.push((at..end, slot, script));
             }
+            let selected = contextual
+                .then(|| {
+                    let glyph = placement.context.glyph(
+                        &mut self.fonts,
+                        (kind, style),
+                        placement.start + at,
+                        c,
+                    );
+                    placement.decisions.push((at as u32, glyph));
+                    glyph
+                })
+                .flatten();
+            let (next, widen) = if let Some((slot, _, widen)) = selected {
+                (slot, (style.step != 0).then_some(widen))
+            } else if contextual && style.step != 0 {
+                let (slot, _, widen) =
+                    self.fonts.resolve_weighted(kind, style.step, style.italic, c);
+                (slot, Some(widen))
+            } else {
+                (self.fonts.resolve(kind, style.italic, c).0, None)
+            };
+            if let Some(Piece {
+                range,
+                slot,
+                script: piece_script,
+                widen: previous,
+            }) = pieces.last_mut()
+                && next == *slot
+                && widen == *previous
+            {
+                let neutral_piece = matches!(piece_script, Script::Common | Script::Inherited);
+                if common || *piece_script == script || neutral_piece {
+                    if !common {
+                        *piece_script = script;
+                        cjk_piece = !c.is_ascii() && is_cjk(c, props);
+                    } else if neutral_piece && !cjk_piece && !c.is_ascii() {
+                        cjk_piece = is_cjk(c, props);
+                    }
+                    range.end = end;
+                    continue;
+                }
+            }
+            cjk_piece = !c.is_ascii() && is_cjk(c, props);
+            pieces.push(Piece {
+                range: at..end,
+                slot: next,
+                script,
+                widen,
+            });
         }
         pieces
     }
 
-    /// Shapes a piece, appends it in visual order and returns the new pen position. `prev` drives
-    /// punctuation squeezing (see [`crate::text::squeeze`]).
+    /// Selects the weight and shapes a piece with the context its script needs.
     fn shape_piece(
         &mut self,
-        (kind, style, size): (FontKind, FontStyle, f32),
-        text: &str,
-        (range, slot, script): &Piece,
-        (rtl, mut pen): (bool, f32),
-        prev: &mut Option<char>,
-        line: &mut ShapedLine,
-    ) -> f32 {
+        (kind, style): (FontKind, FontStyle),
+        Piece {
+            range,
+            slot,
+            script,
+            widen,
+        }: &Piece,
+        rtl: bool,
+        placement: &mut Placement<'_>,
+    ) {
+        let source = &placement.text[range.clone()];
         // Shape with the font's own weight where it covers the piece, else widen the strokes.
-        let source = &text[range.clone()];
-        let step = if self.fonts.is_emoji_slot(*slot) {
-            0
+        let (slot, widen) = if let Some(widen) = widen {
+            (*slot, *widen)
         } else {
-            style.step
-        };
-        let own = (step != 0).then(|| self.fonts.weighted(*slot, step)).flatten();
-        let (slot, widen) = match own.filter(|&own| self.fonts.covers(*slot, own, source)) {
-            Some(own) => (own, 0),
-            None => (*slot, step.max(0) as u8),
+            let step = if self.fonts.is_emoji_slot(*slot) {
+                0
+            } else {
+                style.step
+            };
+            let own = (step != 0).then(|| self.fonts.weighted(*slot, step)).flatten();
+            match own.filter(|&own| self.fonts.covers(*slot, own, source)) {
+                Some(own) => (own, 0),
+                None => (*slot, step.max(0) as u8),
+            }
         };
         let Some(face) = self.fonts.face(slot) else {
-            return pen;
-        };
-        let direction = if rtl {
-            ShapeDirection::RightToLeft
-        } else {
-            ShapeDirection::LeftToRight
+            return;
         };
         // No ligatures in monospaced text: `->` and `!=` stay literal and aligned. Only for the
         // alphabets code is written in: other scripts need these features to join letters and
@@ -541,71 +905,107 @@ impl GlyphCache {
             Script::Latin | Script::Greek | Script::Cyrillic | Script::Common | Script::Inherited
         );
         let ligatures = u16::from(!(literal && self.fonts.monospaced(kind)));
-        let mut shaper = self
-            .shaper
-            .builder(face.font())
-            .script(*script)
-            .direction(direction)
-            .size(size)
-            .normalized_coords(&face.coords)
-            .features([("liga", ligatures), ("calt", ligatures)])
-            .build();
-        shaper.add_str(source);
-        let mut clusters: Vec<RawCluster> = Vec::new();
-        shaper.shape_with(|c| {
-            let source = c.source.start + range.start as u32..c.source.end + range.start as u32;
-            let glyphs = c.glyphs.iter().map(|g| (g.id, g.x, g.y, g.advance));
-            clusters.push((source, glyphs.collect()));
-        });
-        if rtl {
-            clusters.reverse();
-        }
+        let shape = WordStyle {
+            slot,
+            script: *script,
+            ligatures,
+        };
+        let size = placement.size;
         let wider = size * widening(widen);
-        for (source, glyphs) in clusters {
-            let cluster = &text[source.start as usize..source.end as usize];
-            let base = cluster.chars().next().unwrap_or(' ');
-            let mut x = pen;
-            // Trimming the previous mark's right blank also moves the boundary back.
-            let trim = (!rtl)
-                .then(|| prev.and_then(|p| self.trim(kind, style, size, p, base)))
-                .flatten();
-            if let Some(trim) = trim {
-                pen -= trim.width;
+        if rtl
+            || script.is_complex()
+            || (!source.is_ascii() && source.chars().any(needs_whole_piece))
+        {
+            let direction = if rtl {
+                ShapeDirection::RightToLeft
+            } else {
+                ShapeDirection::LeftToRight
+            };
+            let mut fragment =
+                shape_clusters(&mut self.shaper, face, shape, direction, size, source);
+            if rtl {
+                fragment.clusters.reverse();
+            }
+            self.place_clusters(placement, &fragment, (range.start, slot, rtl), (1.0, wider));
+        } else {
+            let upem = face.font().glyph_metrics(&face.coords).units_per_em();
+            let scale = if upem == 0 || size == 0.0 {
+                1.0
+            } else {
+                size / f32::from(upem)
+            };
+            let individual = matches!(script, Script::Han | Script::Hiragana | Script::Katakana);
+            for (at, word) in words(source, individual) {
+                let face = self.fonts.face(slot).expect("the selected slot is loaded");
+                let fragment = self.lines.words.get(&mut self.shaper, face, shape, word);
+                let at = (range.start + at, slot, false);
+                self.place_clusters(placement, &fragment, at, (scale, wider));
+            }
+        }
+    }
+
+    /// Appends clusters in visual order, applying squeezing across fragment boundaries.
+    #[inline]
+    fn place_clusters(
+        &mut self,
+        placement: &mut Placement<'_>,
+        fragment: &RawShape,
+        (offset, slot, rtl): (usize, u8, bool),
+        (scale, wider): (f32, f32),
+    ) {
+        let Placement {
+            size,
+            pen,
+            prev,
+            line,
+            ..
+        } = placement;
+        let offset = offset as u32;
+        for cluster in &fragment.clusters {
+            let glyphs = &fragment.glyphs[cluster.glyphs.clone()];
+            let base = cluster.base;
+            let source = cluster.source.start + offset..cluster.source.end + offset;
+            let mut x = *pen;
+            // Right-to-left pieces are placed out of logical order: nothing squeezes against them.
+            let mark = |c, glyph: Option<&RawGlyph>| {
+                let &(id, _, _, advance) = glyph.filter(|_| !rtl && squeeze::candidate(c))?;
+                Some((slot, id, advance * scale + wider))
+            };
+            if prev.is_some()
+                && let Some(trim) = self.trim(*size, *prev, mark(base, glyphs.first()))
+            {
+                *pen -= trim.width;
                 if trim.first {
-                    x = pen;
+                    x = *pen;
                     if let Some(last) = line.clusters.last_mut() {
                         last.w -= trim.width;
                     }
                 }
             }
-            // Right-to-left pieces are placed out of logical order: nothing squeezes against them.
-            *prev = cluster.chars().next_back().filter(|_| !rtl);
-            // Skip selectors and joiners: fonts lacking them shape missing-glyph boxes.
-            let marked = cluster.chars().any(sequence::ignorable);
-            for (id, dx, dy, advance) in glyphs {
-                if marked && id == 0 {
+            *prev = mark(cluster.last, glyphs.last());
+            for &(id, dx, dy, advance) in glyphs {
+                if cluster.marked && id == 0 {
                     continue;
                 }
                 line.glyphs.push(LineGlyph {
                     slot,
                     id,
-                    x: pen + dx,
-                    y: dy,
+                    x: *pen + dx * scale,
+                    y: dy * scale,
                     base,
                 });
-                pen += advance;
+                *pen += advance * scale;
             }
             if !base.is_whitespace() {
-                pen += wider;
+                *pen += wider;
             }
             line.clusters.push(LineCluster {
                 range: source,
                 x,
-                w: pen - x,
+                w: *pen - x,
                 rtl,
             });
         }
-        pen
     }
 
     /// Returns the caret byte position nearest to `x` from the line start.
@@ -623,22 +1023,21 @@ impl GlyphCache {
         }
         // `pen` is where the next cluster draws; squeezing moves the boundary with it.
         let mut pen = 0.0;
-        let mut prev: Option<char> = None;
+        let face = (kind, style, size);
+        let mut context = PunctuationContext::new(text);
         for (at, g) in text.grapheme_indices(true) {
-            let first = g.chars().next().unwrap_or(' ');
             let mut left = pen;
-            if let Some(trim) = prev.and_then(|p| self.trim(kind, style, size, p, first)) {
+            if let Some(trim) = self.trim_at(face, &mut context, text, at) {
                 pen -= trim.width;
                 if trim.first {
                     left = pen;
                 }
             }
-            let right = pen + self.measure(kind, style, size, g);
+            let right = pen + self.measure_run(face, &mut context, at, g).0;
             if x < (left + right) / 2.0 {
                 return at;
             }
             pen = right;
-            prev = g.chars().next_back();
         }
         text.len()
     }
@@ -660,8 +1059,7 @@ impl GlyphCache {
         self.prefix(kind, style, size, text, index)
     }
 
-    /// Returns the width of `text[..index]` less the blank squeezed from the previous character
-    /// at `index` (see [`crate::text::squeeze`]).
+    /// Returns the caret boundary using glyphs resolved in the full run.
     fn prefix(
         &mut self,
         kind: FontKind,
@@ -670,8 +1068,11 @@ impl GlyphCache {
         text: &str,
         index: usize,
     ) -> f32 {
-        self.measure(kind, style, size, &text[..index])
-            - self.trim_before(kind, style, size, text, index)
+        let face = (kind, style, size);
+        let mut context = PunctuationContext::new(text);
+        let (width, _) = self.measure_run(face, &mut context, 0, &text[..index]);
+        let trim = self.trim_at(face, &mut context, text, index);
+        width - trim.filter(|trim| trim.first).map_or(0.0, |trim| trim.width)
     }
 
     /// Passes the horizontal spans of byte `range`, from the line start, to `span`.

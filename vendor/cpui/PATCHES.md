@@ -1,6 +1,10 @@
-# Shelly Local Patches on `cpui 0.1.1`
+# Shelly Local Patches on `cpui 0.1.2`
 
-This folder is a clean checkout of [`DEEIX-AI/cpui`](https://github.com/DEEIX-AI/cpui) (`v0.1.1`) with minimal, zero-`unsafe` extensions (~45 lines total) for custom borderless desktop chrome (`NativeTitlebar`):
+Upstream: [`DEEIX-AI/cpui`](https://github.com/DEEIX-AI/cpui), release tag `v0.1.2`, commit `fce0789666f73f830586b4c22346923a8261608b` (verified 2026-12-01). The version comes from the vendored workspace and is also recorded in Shelly's `Cargo.lock`.
+
+The earlier vendor snapshot was commit `195fdd1f2af5627b473857d3a0d76058f9317f37`, which already declared version 0.1.2; the old 0.1.1 label in this document was incorrect. It included the caret and IME fixes but predated the final release's contextual CJK punctuation, text caching and partial presentation changes. The remaining 23 upstream files were synchronized without changing Shelly's window extensions.
+
+Only these five source files differ from the release, with zero-`unsafe` extensions for custom borderless desktop chrome (`NativeTitlebar`):
 
 1. **`crates/cpui/src/app.rs`**:
    - Added `Options::decorations(bool)` (default `true`) and `Options::maximized(bool)` (default `false`).

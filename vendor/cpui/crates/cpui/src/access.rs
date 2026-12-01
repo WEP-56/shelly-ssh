@@ -370,24 +370,34 @@ impl Context {
             .filter(|a| self.layers[a.node as usize] >= floor)
             .find(|a| node_id(a.id) == request.target_node)
             .filter(|a| a.actions().any(|action| action == request.action))
-            .map(|a| a.id)
         else {
             return false;
         };
         match request.action {
-            Action::Click => self.access_click = Some(target),
+            Action::Click => self.access_click = Some(target.id),
             Action::Focus => {
-                self.focus = Some(target);
+                self.focus = Some(target.id);
                 self.focus_visible = true;
             }
             Action::SetValue => {
-                let Some(ActionData::Value(value)) = request.data else {
-                    return false;
+                let value = match request.data {
+                    Some(ActionData::Value(text)) => text.into(),
+                    Some(ActionData::NumericValue(n))
+                        if target.role == Role::SpinButton && n.is_finite() =>
+                    {
+                        // A shortest decimal can name a different integer above 2^53.
+                        if n.fract() == 0.0 {
+                            format!("{n:.0}")
+                        } else {
+                            n.to_string()
+                        }
+                    }
+                    _ => return false,
                 };
-                self.access_value = Some((target, value.into()));
+                self.access_value = Some((target.id, value));
             }
             Action::Increment | Action::Decrement => {
-                self.focus = Some(target);
+                self.focus = Some(target.id);
                 // Sliders and number inputs step with Up and Down; Left and Right move the caret.
                 let key = if request.action == Action::Increment {
                     Key::Up

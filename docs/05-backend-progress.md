@@ -100,6 +100,15 @@
 - 静态运行时切换后工作区 48 项测试通过；最终应用 7 项回归再次通过。一次增量 PDB 复制出现 Windows OS error 483，重试后成功，不是 Rust 编译或用例失败。
 - 便携包从当前提交生成，附 `shelly-source.zip`、GPL/第三方声明与 `SHA256SUMS.txt`。DPAPI 凭据默认绑定当前 Windows 用户；迁移凭据前在偏好设置中改用主密码包装。
 
+## CPUI 正式 0.1.2 同步（2026-12-01）
+
+- GitHub 最新正式发布已核实为 `v0.1.2`，发布时间为 2026-12-01 11:44:31（Asia/Shanghai），标签指向 `fce0789666f73f830586b4c22346923a8261608b`。
+- 原 vendor 实际来自 `195fdd1` 发布前快照，Cargo 版本号已经是 0.1.2，但 `PATCHES.md` 误记为 0.1.1。光标、IME、非拉丁键盘快捷键等修复已在旧快照中；此次补齐正式标签剩余的 23 个文件，包含 CJK 标点上下文选字、文字形状缓存、Windows/Wayland 局部呈现与数字输入无障碍修复。
+- 已逐一核对标签的 352 个普通文件：仅 `app.rs`、`app/runner.rs`、`app/view.rs`、`context.rs`、`window.rs` 保留 Shelly 既有差异；没有缺失文件。无边框阴影、窗口句柄、最大化和尺寸控制补丁未被覆盖，`Cargo.lock` 中 CPUI 三个 crate 保持 0.1.2。来源和补丁清单见 `vendor/cpui/PATCHES.md`，本机审计见 `target/cpui012-source-audit.json`。
+- 上游测试：`cargo test --manifest-path vendor/cpui/Cargo.toml -p cpui -p cpui-render --lib --tests --features cpui/png,cpui/i18n --locked --target-dir target/cpui-tests`，**587 项通过，14 项默认忽略**。包含双向文本/光标、IME composition、模态焦点、中文标点、单元格裁剪和局部呈现区域测试；日志 `target/cpui012-upstream-tests.log`。
+- 升级后 Shelly 工作区 **63 项通过**，构建成功。另运行 4 项离屏截图测试并检查 7 张结果，覆盖 Paper/Obsidian、Classic/IDE、真实终端网格、Winc 中文/emoji/选区及保存冲突提示；日志 `target/cpui012-visual-tests.log`。窗口切换后的系统 IME 候选框、高 DPI 与真实 TUI 继续等待人工反馈，未由离屏测试替代。
+- 包含 SFTP 优化和本次 CPUI 同步的新 Debug 便携测试版：`target/native-qa-cpui012-20261201/shelly.exe`，SHA-256 `4c52d2330f990e59271e56c2d8f2ade997c70ffede7ddbbcfaab1e9e59e473c0`。旧 `native-qa-pipeline-20261201` 目录保留，新的空 `data/` 独立保存测试配置。
+
 ## 文档与参考项目差异
 
 - WinSSH Pro 的 `AuthMethod::Agent` 在参考快照中仍是占位；Shelly 已使用 russh AgentClient 补上认证，不能直接复制占位分支。
@@ -115,6 +124,6 @@
 3. M4 验收：真实远程配置/脚本编辑回归、查找选项、ACL/xattr 策略及大文本性能测量。拖选跨视口滚动与冲突重载已接通并完成本机测试；保存耗时受文件大小与网络 RTT 影响，原路线图中的固定 20ms 不能作为通用保证。
 4. M5 后续验收：窗口/终端搜索的长时间使用和高 DPI 多屏检查、真实会话内存及启动时间测量。功能增多后按实际产物记录体积，不沿用 M1 的 4.53MB 数值。
 
-保持 GPL-3.0-only；第三方来源和许可证见根 `NOTICE` 与 `licenses/`。本轮没有修改 vendor/cpui 的运行机制。
+保持 GPL-3.0-only；第三方来源和许可证见根 `NOTICE` 与 `licenses/`。SFTP 流水线自身未改动 UI 基础；随后 CPUI 按用户要求同步正式 0.1.2，原本的窗口扩展继续保留。
 
 真实窗口交互的独立便携配置步骤、操作清单和结果记录要求见 [`06-interactive-acceptance.md`](./06-interactive-acceptance.md)。这些人工验收仍为待测。

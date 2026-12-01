@@ -765,7 +765,7 @@ impl Renderer {
             0 => 1,
             n => n,
         };
-        // Returns the bounds of what it painted, `None` for the whole canvas.
+        // Returns what it painted, `None` for the whole canvas.
         let wallpaper = self.wallpaper.as_deref();
         let (wall_map, wall_span) = (&mut self.wall_map, &mut self.wall_span);
         let (wall_rects, row) = (&mut self.wall_rects, &mut self.row);
@@ -798,13 +798,13 @@ impl Renderer {
             let total = i64::from(all.x1) * i64::from(all.y1);
             let region = region.filter(|r| r.area() * 10 < total * PARTIAL_LIMIT);
             if let Some(region) = region {
-                let mut painted = IRect::new(0, 0, 0, 0);
+                let mut painted = Region::EMPTY;
                 for &rect in region.iter() {
                     let rect = rect.intersect(all);
                     if rect.is_empty() {
                         continue;
                     }
-                    painted = painted.union(rect);
+                    painted.add(rect);
                     let mut canvas = canvas.limited(rect);
                     canvas.threads = threads_for(rect.pixels());
                     let fill = tinted(background);

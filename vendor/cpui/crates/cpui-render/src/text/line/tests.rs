@@ -164,3 +164,147 @@ fn lines_of_a_large_frame_stay_cached_across_frames() {
         assert!(first.iter().zip(&again).all(|(a, b)| Rc::ptr_eq(a, b)));
     }
 }
+
+/// A renderer with deterministic Latin, CJK, Arabic and Thai glyphs and kerning.
+fn word_renderer(scale: f32) -> Renderer {
+    use std::sync::OnceLock;
+
+    use crate::text::test_font::font_with_kerning;
+    use crate::{FontSet, FontSpec};
+
+    /// The test face shared by all renderers.
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    let font = FontSpec::Bytes(BYTES.get_or_init(|| {
+        font_with_kerning(
+            "TestWordShaping",
+            " AVa中文。好“”بก่า\u{301}",
+            &[
+                ('A', 'V', -100),
+                ('A', ' ', -100),
+                ('ب', ' ', -100),
+                ('ก', ' ', -100),
+            ],
+        )
+    }));
+    let fonts = FontSet {
+        ui: vec![font.clone()],
+        mono: vec![font],
+        ..FontSet::default()
+    };
+    Renderer::offscreen_with(400.0, 40.0, scale, Color::hex(0xffffff), &fonts).unwrap()
+}
+
+/// Keeps kerning inside a word and gives an ASCII space its own advance.
+#[test]
+fn word_shaping_stops_kerning_at_spaces() {
+    let renderer = word_renderer(1.0);
+    let fonts = renderer.font_system();
+    let font = Font::ui(20.0);
+    let measure = |s| fonts.measure(font, s);
+    assert_eq!(measure("AV"), 18.0);
+    assert_eq!(measure("A V"), 30.0);
+    assert_eq!(measure("AV AV"), 46.0);
+    assert_eq!(fonts.caret_x(font, "AV AV", Direction::Ltr, 3), 28.0);
+    assert_eq!(fonts.index_at(font, "AV AV", Direction::Ltr, 28.0), 3);
+    let mut spans = Vec::new();
+    fonts.selection_spans(font, "AV AV", Direction::Ltr, 3..5, |a, b| {
+        spans.push((a, b))
+    });
+    assert_eq!(spans, [(28.0, 46.0)]);
+}
+
+/// Measurement, individual advances and drawing use the same word positions at either scale.
+#[test]
+fn word_shaping_agrees_with_drawing_and_advances() {
+    for scale in [1.0, 2.0] {
+        let mut renderer = word_renderer(scale);
+        let font = Font::ui(20.0);
+        for text in ["AV a V AV ".repeat(256), "AV 中文。 a 文“好” ".repeat(256)] {
+            let chars: Vec<_> = text.chars().collect();
+            renderer.draw(|frame| {
+                let width = frame.measure(font, &text);
+                let sum = frame.advances(font, &chars).iter().sum::<f32>();
+                let pen = frame.text(font, (10.0, 30.0), &text, Color::hex(0), frame.bounds());
+                assert!((width - sum).abs() < 0.01, "{scale}: {width} vs {sum}");
+                assert!(
+                    (width + 10.0 - pen).abs() < 0.01,
+                    "{scale}: {width} vs {pen}"
+                );
+            });
+        }
+    }
+}
+
+/// Reordered words at a second size reuse the same cache entries.
+#[test]
+fn word_shaping_reuses_entries_across_lines_and_sizes() {
+    let renderer = word_renderer(1.0);
+    let mut cache = renderer.fonts.0.borrow_mut();
+    let style = FontStyle::default();
+    let first = cache.line(FontKind::Ui, style, 20.0, "AV a V", None);
+    let words = cache.lines.words.0.len();
+    assert_eq!(words, 4);
+    let second = cache.line(FontKind::Ui, style, 40.0, "V AV a", None);
+    assert_eq!(cache.lines.words.0.len(), words);
+    assert_eq!(second.width, first.width * 2.0);
+}
+
+/// Arabic, Thai and marked Latin preserve their whole-piece shape and bypass the word cache.
+#[test]
+fn word_shaping_preserves_context_sensitive_pieces() {
+    let renderer = word_renderer(1.0);
+    let mut cache = renderer.fonts.0.borrow_mut();
+    let kind = FontKind::Ui;
+    let style = FontStyle::default();
+    for (text, script, dir) in [
+        ("بب بب", Script::Arabic, Direction::Rtl),
+        ("ก่าก ก่าก", Script::Thai, Direction::Ltr),
+        ("A\u{301} V", Script::Latin, Direction::Ltr),
+    ] {
+        let actual = cache.line(kind, style, 20.0, text, Some(dir));
+        let mut expected = Placement {
+            text,
+            context: PunctuationContext::new(text),
+            start: 0,
+            size: 20.0,
+            pen: 0.0,
+            prev: None,
+            decisions: Vec::new(),
+            line: ShapedLine::default(),
+        };
+        let pieces = cache.pieces((kind, style), &mut expected, 0..text.len());
+        let [
+            Piece {
+                slot,
+                script: found_script,
+                ..
+            },
+        ] = pieces.as_slice()
+        else {
+            panic!("expected one font piece for {text:?}");
+        };
+        assert_eq!(*found_script, script);
+        let rtl = dir.is_rtl();
+        let direction = if rtl {
+            ShapeDirection::RightToLeft
+        } else {
+            ShapeDirection::LeftToRight
+        };
+        let mut reference = ShapeContext::new();
+        let face = cache.fonts.face(*slot).unwrap();
+        let shape = WordStyle {
+            slot: *slot,
+            script,
+            ligatures: 1,
+        };
+        let mut whole = shape_clusters(&mut reference, face, shape, direction, 20.0, text);
+        if rtl {
+            whole.clusters.reverse();
+        }
+        cache.place_clusters(&mut expected, &whole, (0, *slot, rtl), (1.0, 0.0));
+        assert_eq!(actual.width, expected.pen, "{text:?}");
+        assert_eq!(actual.glyphs, expected.line.glyphs, "{text:?}");
+        assert_eq!(actual.clusters, expected.line.clusters, "{text:?}");
+    }
+    assert_eq!(cache.lines.words.0.len(), 0);
+}

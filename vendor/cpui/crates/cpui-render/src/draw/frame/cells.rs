@@ -209,18 +209,9 @@ impl Frame<'_> {
     ) {
         let (kind, style, size) = font.parts();
         let dir = Some(Direction::of(text));
-        let natural = self.glyphs.line(kind, style, size, text, dir).width;
-        let offset = ((cell * cells as f32 - natural) / 2.0).max(0.0);
-        self.draw_line(
-            kind,
-            style,
-            size,
-            (x + offset, baseline),
-            text,
-            dir,
-            color,
-            clip,
-        );
+        let line = self.glyphs.line(kind, style, size, text, dir);
+        let offset = ((cell * cells as f32 - line.width) / 2.0).max(0.0);
+        self.draw_line(style, size, (x + offset, baseline), &line, color, clip);
     }
 
     /// Passes the clusters of `text` to `each`, as

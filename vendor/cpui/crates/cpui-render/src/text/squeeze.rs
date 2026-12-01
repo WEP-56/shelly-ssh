@@ -11,6 +11,7 @@
 use crate::FontKind;
 use crate::text::FontStyle;
 use crate::text::glyphs::GlyphCache;
+use crate::text::punctuation::PunctuationContext;
 
 /// Which half of a full-width mark is blank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,32 +58,24 @@ pub(crate) fn blank_of(ink: (f32, f32), advance: f32) -> Blank {
 /// Minimum advance, relative to font size, of a full-width glyph.
 const FULL_WIDTH: f32 = 0.9;
 
+/// A punctuation glyph's slot, ID and advance in logical pixels.
+pub(crate) type Mark = (u8, u16, f32);
+
 impl GlyphCache {
-    /// Returns the squeeze between adjacent `a` and `b`, if any. Non-candidates cost no font
-    /// lookup.
+    /// Returns the squeeze between adjacent marks using their drawn glyphs.
+    #[inline]
     pub(crate) fn trim(
         &mut self,
-        kind: FontKind,
-        style: FontStyle,
         size: f32,
-        a: char,
-        b: char,
+        first: Option<Mark>,
+        second: Option<Mark>,
     ) -> Option<Trim> {
-        if !candidate(a) || !candidate(b) {
-            return None;
-        }
-        let (first, second) = (
-            self.lookup_styled(kind, style, size, a),
-            self.lookup_styled(kind, style, size, b),
-        );
-        if first.advance < size * FULL_WIDTH || second.advance < size * FULL_WIDTH {
+        let ((a_slot, a_glyph, a_width), (b_slot, b_glyph, b_width)) = first.zip(second)?;
+        if a_width < size * FULL_WIDTH || b_width < size * FULL_WIDTH {
             return None;
         }
         let half = size / 2.0;
-        match (
-            self.blank(first.slot, first.glyph),
-            self.blank(second.slot, second.glyph),
-        ) {
+        match (self.blank(a_slot, a_glyph), self.blank(b_slot, b_glyph)) {
             (Blank::Right, Blank::Left | Blank::Right) => Some(Trim {
                 width: half,
                 first: true,
@@ -95,26 +88,22 @@ impl GlyphCache {
         }
     }
 
-    /// Returns how far squeezing moves the boundary at byte `index` back from the width of
-    /// `text[..index]`; positive only when the preceding mark is trimmed.
-    pub(crate) fn trim_before(
+    /// Returns the squeeze at a boundary in per-character text.
+    pub(super) fn trim_at(
         &mut self,
-        kind: FontKind,
-        style: FontStyle,
-        size: f32,
+        face: (FontKind, FontStyle, f32),
+        context: &mut PunctuationContext<'_>,
         text: &str,
         index: usize,
-    ) -> f32 {
-        let (Some(a), Some(b)) = (
-            text[..index].chars().next_back(),
-            text[index..].chars().next(),
-        ) else {
-            return 0.0;
-        };
-        match self.trim(kind, style, size, a, b) {
-            Some(trim) if trim.first => trim.width,
-            _ => 0.0,
+    ) -> Option<Trim> {
+        let a = text[..index].chars().next_back()?;
+        let b = text[index..].chars().next()?;
+        if !candidate(a) || !candidate(b) {
+            return None;
         }
+        let a = self.lookup_run(face, context, index - a.len_utf8(), a).mark(a);
+        let b = self.lookup_run(face, context, index, b).mark(b);
+        self.trim(face.2, a, b)
     }
 
     fn blank(&mut self, slot: u8, glyph: u16) -> Blank {

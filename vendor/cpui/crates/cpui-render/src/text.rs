@@ -51,6 +51,7 @@ pub(crate) mod generic;
 pub(crate) mod glyphs;
 pub(crate) mod line;
 pub(crate) mod outline;
+pub(crate) mod punctuation;
 pub(crate) mod squeeze;
 pub(crate) mod system_outline;
 #[cfg(test)]
