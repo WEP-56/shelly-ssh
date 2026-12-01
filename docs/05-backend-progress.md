@@ -45,7 +45,7 @@
 - 主/副终端分别处理输入、尺寸和打开/关闭请求；慢速分屏握手不阻塞主终端和 SFTP。连接仍存活时，重连按钮只重开当前 PTY；重新建立该 Shell 时清除其旧解析器状态、备用屏、鼠标/粘贴模式和历史，避免旧程序状态污染新 Shell。Classic/IDE 切换继续复用原会话。
 - 每个终端使用递增世代，忽略过期状态和输入；整个 SSH 断开时清除目录、打开/保存/重载的忙碌状态，并把未完成传输标记为失败。取消通道创建后，晚到的成功确认仍会触发 Close。
 - PTY 的发送、接收和尺寸更新独立等待。另增加有界的套接字预读：russh 批量写出时仍持续读取，避免双方发送缓冲同时填满后互相等待。每条 SSH 传输预读上限 8 MiB，按需分配，覆盖当前两 PTY + 一个 SFTP 的接收窗口；关闭连接时结束读取任务。
-- 新增真实 Linux 手动验收入口 `live_linux_remote_files_and_concurrent_terminal`（默认忽略）。凭据从 `SHELLY_TEST_SSH_CONFIG` 指定的本地文件读取，格式为 `ip/port/user/key`，其中 `key` 为密码；可信公钥从 `SHELLY_TEST_KNOWN_HOSTS` 指定的单主机 known_hosts 摘录读取。测试仅改动 UUID 命名的 `/tmp/shelly-qa-*` 目录，逐个清理文件后删除空目录。
+- 新增真实 Linux 手动验收入口 `live_linux_remote_files_and_concurrent_terminal`（默认忽略）。连接信息从 `SHELLY_TEST_SSH_CONFIG` 指定的本地文件读取，格式为 `ip/port/user`；密码优先从 `SHELLY_TEST_PASSWORD_FILE` 指定的单行文件读取，仅移除 BOM 和末尾换行，保留密码空格。未指定独立密码文件时才兼容配置中的 `key` 字段。可信公钥从 `SHELLY_TEST_KNOWN_HOSTS` 指定的单主机 known_hosts 摘录读取。测试仅改动 UUID 命名的 `/tmp/shelly-qa-*` 目录，逐个清理文件后删除空目录。
 
 ## 验证证据
 
@@ -63,7 +63,8 @@
 - 离屏输入测试验证聚焦画布发送 UTF-8 和 Ctrl+C，认证弹窗打开时输入不会流入后台终端。
 - 真实终端离屏截图：`cargo test -p shelly-app render_live_terminal_qa -- --ignored`，输出 `target/preview-live-terminal.png`；已检查中文宽字符、ANSI 背景、粗体/斜体/下划线。修复过尾随占位格背景覆盖汉字右半边的问题。
 - Windows 独立便携测试目录启动检查已进行，未读取或修改日常 Shelly 配置。真实 Linux 上的 vim/htop/tmux、真实 Pageant、网络异常压力测试仍待执行，不能视为已经验收。
-- 2026-12-01 使用用户提供的 Linux 测试配置连接，服务端公钥与本机已有 known_hosts 匹配；密码认证被拒绝，尚未执行远端命令或创建测试文件。等待连接信息确认后继续，不能把连接/公钥核对当成远端功能通过。
+- 2026-12-01 首次真实 Linux 验收误把连接文件中的 `key` 字段作为密码；用户指出独立密码文件后，OpenSSH 与 Shelly 均成功完成密码认证，服务端公钥与本机已有 known_hosts 匹配。已通过目录浏览、UTF-8/LF 原子保存、mode/owner 保留、旧版本冲突拒绝、脚本运行及 sudo SFTP；一次小文件保存往返实测约 6207ms。16 MiB 上传+下载及逐字节一致性通过，期间 6 次并发 exec 通过；传输约 594728ms，完整测试 616.75s，远端临时目录已清理。日志为 `target/live-linux-acceptance.log`。公网吞吐明显受逐个 32 KiB 请求限制，下一阶段应做有界流水线优化；尚未做真实终端窗口中的 vim/htop/tmux 交互验收。
+- 独立密码文件解析专项测试通过，覆盖保留前后空格、移除 BOM/行尾及拒绝多行密码；它是上述 58 项工作区回归之后新增的测试。
 - `cargo clippy --workspace --all-targets --locked --no-deps` 已执行通过，仍有代码风格建议，尚未作为零警告门禁。
 
 ## Windows Release 测量（2026-12-01）

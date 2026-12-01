@@ -38,12 +38,16 @@ fn live_settings() -> Result<(HostProfile, Zeroizing<String>, Vec<String>)> {
         auth_method: AuthMethod::Password,
         ..Default::default()
     };
-    let secret = Zeroizing::new(
-        values
-            .get("key")
-            .context("missing password key")?
-            .to_string(),
-    );
+    let secret = if let Ok(path) = std::env::var("SHELLY_TEST_PASSWORD_FILE") {
+        read_password_file(&path)?
+    } else {
+        Zeroizing::new(
+            values
+                .get("key")
+                .context("set SHELLY_TEST_PASSWORD_FILE or provide an inline key")?
+                .to_string(),
+        )
+    };
     let known = std::fs::read_to_string(
         std::env::var("SHELLY_TEST_KNOWN_HOSTS")
             .context("set SHELLY_TEST_KNOWN_HOSTS to a trusted host-only key extract")?,
@@ -66,6 +70,33 @@ fn live_settings() -> Result<(HostProfile, Zeroizing<String>, Vec<String>)> {
         "the known-host extract contains no valid public keys"
     );
     Ok((host, secret, fingerprints))
+}
+
+fn read_password_file(path: impl AsRef<std::path::Path>) -> Result<Zeroizing<String>> {
+    let raw = Zeroizing::new(std::fs::read_to_string(path)?);
+    let password = raw
+        .strip_prefix('\u{feff}')
+        .unwrap_or(&raw)
+        .trim_end_matches(['\r', '\n']);
+    ensure!(
+        !password.contains(['\r', '\n']),
+        "password file must contain exactly one line"
+    );
+    ensure!(!password.is_empty(), "password file is empty");
+    Ok(Zeroizing::new(password.to_owned()))
+}
+
+#[test]
+fn separate_password_file_preserves_spaces_and_strips_only_bom_and_line_ending() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("password.txt");
+    std::fs::write(&path, "\u{feff} leading and trailing \r\n").unwrap();
+    assert_eq!(
+        read_password_file(&path).unwrap().as_str(),
+        " leading and trailing "
+    );
+    std::fs::write(&path, "first\nsecond").unwrap();
+    assert!(read_password_file(&path).is_err());
 }
 
 async fn command(session: &SshSession, command: &str) -> Result<String> {
