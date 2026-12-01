@@ -8,6 +8,7 @@
 //! 5. 完整离线单元测试覆盖（`Offscreen` 头模式渲染校验）。
 
 mod backend;
+mod desktop;
 mod files;
 pub mod i18n;
 pub mod theme;
@@ -53,7 +54,31 @@ const APP_ICON_PNG: &[u8] = include_bytes!("../../../icon.png");
 
 /// 启动 Shelly 桌面主窗口。
 pub fn run() -> anyhow::Result<()> {
-    let vault = VaultStore::open_default()?;
+    run_with_options(LaunchOptions::default())
+}
+
+#[derive(Default)]
+pub struct LaunchOptions {
+    pub data_dir: Option<std::path::PathBuf>,
+    pub background: bool,
+    pub mcp: bool,
+    pub headless: bool,
+}
+
+pub fn run_with_options(launch: LaunchOptions) -> anyhow::Result<()> {
+    let data_dir = launch
+        .data_dir
+        .clone()
+        .unwrap_or_else(VaultStore::default_data_dir);
+    let _profile_lock = desktop::lock_profile(&data_dir)?;
+    let vault = VaultStore::open(&data_dir)?;
+    if launch.mcp && launch.headless {
+        let interaction = shelly_ssh::interaction::Interaction::new(|_| {});
+        let server = shelly_mcp::Server::new(vault.clone(), interaction);
+        let result = shelly_mcp::serve(server, std::io::stdin().lock(), std::io::stdout().lock());
+        shelly_ssh::runtime().block_on(vault.flush())?;
+        return result.map_err(Into::into);
+    }
     let snapshot = vault.load();
     let prefs = snapshot.preferences.clone();
 
@@ -82,7 +107,9 @@ pub fn run() -> anyhow::Result<()> {
     }
 
     let shutdown_vault = vault.clone();
-    let app = ShellyApp::from_snapshot(vault, snapshot, icon, false);
+    let mut app = ShellyApp::from_snapshot(vault, snapshot, icon, false);
+    app.start_background = launch.background;
+    app.mcp_mode = launch.mcp;
     let result = cpui::run(options, app).map_err(|error| anyhow::anyhow!("{error}"));
     // The UI is closed now. Network tasks may still own Vault clones, so waiting
     // for the worker's final Arc alone does not guarantee settings reach disk.
@@ -126,6 +153,12 @@ pub struct ShellyApp {
     confirm_quit: bool,
     allow_quit: bool,
     native_window: Option<Arc<winit::window::Window>>,
+    tray: Option<shelly_win32::desktop::Tray>,
+    start_background: bool,
+    startup_enabled: bool,
+    startup_busy: bool,
+    mcp_mode: bool,
+    mcp: Option<shelly_mcp::Server>,
     geometry_changed: Option<std::time::Instant>,
 
     pub host_filter: String,
@@ -136,6 +169,7 @@ pub struct ShellyApp {
     pub palette_cursor: usize,
     pub host_form: HostFormState,
     pub prefs_tab: PrefsTab,
+    pub prefs_query: String,
     pub pending_remove_host_id: Option<String>,
 }
 
@@ -179,12 +213,13 @@ impl ShellyApp {
         }
     }
     fn has_unsaved_work(&self) -> bool {
-        std::iter::once(&self.workspace)
-            .chain(self.workspaces.values())
-            .any(|w| {
-                w.documents.iter().any(|d| d.is_modified || d.saving)
-                    || w.transfers.iter().any(|t| t.result.is_none())
-            })
+        self.mcp.as_ref().is_some_and(|mcp| mcp.has_running_jobs())
+            || std::iter::once(&self.workspace)
+                .chain(self.workspaces.values())
+                .any(|w| {
+                    w.documents.iter().any(|d| d.is_modified || d.saving)
+                        || w.transfers.iter().any(|t| t.result.is_none())
+                })
     }
     fn target_directory(&self) -> String {
         if let Some(selected) = &self.workspace.selected_file_id {
@@ -512,13 +547,20 @@ impl ShellyApp {
             confirm_quit: false,
             allow_quit: false,
             native_window: None,
+            tray: None,
+            start_background: false,
+            startup_enabled: false,
+            startup_busy: false,
+            mcp_mode: false,
+            mcp: None,
             geometry_changed: None,
             host_filter: String::new(),
             bottom_term_collapsed: false,
             palette_query: String::new(),
             palette_cursor: 0,
             host_form: HostFormState::new_blank(),
-            prefs_tab: PrefsTab::Window,
+            prefs_tab: PrefsTab::General,
+            prefs_query: String::new(),
             pending_remove_host_id: None,
         }
     }
@@ -572,6 +614,13 @@ impl ShellyApp {
     }
 
     pub fn close_session(&mut self, session_id: &str) {
+        if session_id.starts_with("mcp-") {
+            if let Some(session) = self.sessions.iter().find(|s| s.id == session_id) {
+                if let Some(mcp) = &self.mcp {
+                    let _ = mcp.disconnect(&session.host_id);
+                }
+            }
+        }
         self.controls.remove(session_id);
         if let Some(idx) = self.sessions.iter().position(|s| s.id == session_id) {
             self.sessions.remove(idx);
@@ -589,6 +638,9 @@ impl ShellyApp {
     }
 
     pub fn toggle_split_active(&mut self) {
+        if self.active_session_id.starts_with("mcp-") {
+            return;
+        }
         let Some(idx) = self.active_session_index() else {
             return;
         };
@@ -610,6 +662,9 @@ impl ShellyApp {
     }
 
     fn connect_session(&mut self, idx: usize) {
+        if self.sessions[idx].id.starts_with("mcp-") {
+            return;
+        }
         let Some(events) = self.backend_events.clone() else {
             return;
         };
@@ -667,6 +722,15 @@ impl ShellyApp {
         while let Ok(envelope) = self.backend_rx.try_recv() {
             if envelope.session_id.is_empty() {
                 match envelope.event {
+                    backend::Event::StartupResult(result) => {
+                        self.startup_busy = false;
+                        match result {
+                            Ok(enabled) => self.startup_enabled = enabled,
+                            Err(error) => {
+                                ui.toast(error).danger();
+                            }
+                        }
+                    }
                     backend::Event::Imported(report) => {
                         let count = report.hosts.len();
                         for mut imported in report.hosts {
@@ -706,6 +770,9 @@ impl ShellyApp {
                         ui.toast(message).success();
                     }
                     backend::Event::Prompt(request) => {
+                        if let Some(tray) = &self.tray {
+                            tray.show();
+                        }
                         self.auth_queue
                             .push_back(AuthPrompt::new(String::new(), 0, request))
                     }
@@ -1339,12 +1406,8 @@ impl ShellyApp {
 
 impl App for ShellyApp {
     fn close_requested(&mut self, _: cpui::Window) -> bool {
-        self.save_window();
-        if self.allow_quit || !self.has_unsaved_work() {
-            return true;
-        }
-        self.confirm_quit = true;
-        false
+        let explicit = self.tray.as_ref().is_some_and(|tray| tray.take_quit());
+        self.request_close(explicit)
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
         if std::mem::take(&mut self.confirm_quit) {
@@ -1366,6 +1429,7 @@ impl App for ShellyApp {
             if let Some(window) = ui.winit_window().cloned() {
                 window_state::restore(&window, &self.prefs.window);
                 self.native_window = Some(window);
+                self.initialize_desktop(ui);
             }
         } else if let Some(window) = &self.native_window {
             if window_state::capture(window, &mut self.prefs.window) {
@@ -1384,6 +1448,7 @@ impl App for ShellyApp {
             }
         }
 
+        self.poll_mcp(ui);
         ui.set_toast_position(ToastPosition::BottomRight);
 
         // ==================== 全局快捷键处理 ====================
@@ -1578,8 +1643,17 @@ impl App for ShellyApp {
             &mut self.host_form,
             &mut self.prefs,
             &mut self.prefs_tab,
+            &mut self.prefs_query,
+            self.startup_enabled,
+            self.startup_busy,
             remove_alias.as_deref(),
         );
+        if let Some(enabled) = modal_actions.startup {
+            self.configure_startup(Some(enabled));
+        }
+        if modal_actions.quit && self.request_close(true) {
+            ui.quit();
+        }
         if modal_actions.import_ssh_config {
             let mut dialog = cpui::FileDialog::open_file()
                 .title(t!("host-import-config").to_string())
@@ -1741,11 +1815,11 @@ impl App for ShellyApp {
             ui.toggle_maximize();
         }
         if title_actions.close_window {
-            self.save_window();
-            if self.has_unsaved_work() {
-                ui.open_dialog("files-quit");
-            } else {
+            if self.request_close(false) {
                 ui.quit();
+            }
+            if std::mem::take(&mut self.confirm_quit) {
+                ui.open_dialog("files-quit");
             }
         }
 
@@ -2001,6 +2075,9 @@ impl App for ShellyApp {
         }
         if modal_actions.prefs_changed {
             self.apply_preferences(ui);
+            if let Some(tray) = &self.tray {
+                tray.set_labels(&t!("tray-show").to_string(), &t!("tray-quit").to_string());
+            }
         }
     }
 
@@ -2619,6 +2696,106 @@ mod tests {
         // 4. 切换为 Obsidian 深色主题再完整渲染一帧，验证双主题与无 panic/debug_assert
         app.prefs.appearance = AppearanceMode::Obsidian;
         ctx.frame(&mut target, &mut app);
+    }
+
+    #[test]
+    #[ignore = "manual settings visual QA; no native windows"]
+    fn render_settings_qa_snapshots() {
+        install_translations(AppLanguage::ZhCn);
+        struct Preview(ShellyApp);
+        impl App for Preview {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.open_dialog(DIALOG_PREFERENCES);
+                self.0.ui(ui);
+            }
+            fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+                self.0.paint(tag, frame, rect);
+            }
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/settings-qa");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, page, dark, english, width, height, query) in [
+            (
+                "general-dark",
+                PrefsTab::General,
+                true,
+                false,
+                1080.,
+                700.,
+                "",
+            ),
+            (
+                "general-light",
+                PrefsTab::General,
+                false,
+                false,
+                980.,
+                640.,
+                "",
+            ),
+            (
+                "appearance",
+                PrefsTab::Appearance,
+                false,
+                false,
+                980.,
+                640.,
+                "",
+            ),
+            ("terminal", PrefsTab::Terminal, true, false, 980., 640., ""),
+            (
+                "connections",
+                PrefsTab::Connections,
+                true,
+                false,
+                980.,
+                640.,
+                "",
+            ),
+            ("mcp", PrefsTab::Mcp, true, false, 980., 640., ""),
+            (
+                "shortcuts",
+                PrefsTab::Shortcuts,
+                false,
+                false,
+                980.,
+                640.,
+                "",
+            ),
+            ("about", PrefsTab::About, false, false, 980., 640., ""),
+            ("small-en", PrefsTab::General, false, true, 720., 460., ""),
+            ("mcp-en", PrefsTab::Mcp, false, true, 980., 640., ""),
+            ("search", PrefsTab::General, true, false, 980., 640., "密码"),
+            ("empty", PrefsTab::General, false, true, 980., 640., "zzzz"),
+        ] {
+            let mut app = ShellyApp::new_for_test();
+            app.prefs_tab = page;
+            app.prefs_query = query.into();
+            app.prefs.language = if english {
+                AppLanguage::EnUs
+            } else {
+                AppLanguage::ZhCn
+            };
+            app.prefs.appearance = if dark {
+                AppearanceMode::Obsidian
+            } else {
+                AppearanceMode::Paper
+            };
+            let _ = cpui::i18n::set_language(app.prefs.language.tag());
+            let mut app = Preview(app);
+            let mut target = Offscreen::new(width, height, 1.5).unwrap();
+            let mut ctx = Context::new(if dark {
+                obsidian_theme(true)
+            } else {
+                paper_theme(true)
+            });
+            let start = Instant::now();
+            for step in 0..8 {
+                ctx.input.time = Some(start + std::time::Duration::from_millis(step * 50));
+                ctx.frame(&mut target, &mut app);
+            }
+            save_snapshot_png(target.snapshot(), &dir.join(format!("{name}.png")));
+        }
     }
 
     fn save_snapshot_png(snapshot: &cpui::Snapshot, path: &std::path::Path) {

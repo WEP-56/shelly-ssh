@@ -4,6 +4,7 @@ mod editor_find;
 pub mod host_rail;
 pub mod live_terminal;
 pub mod modals;
+mod preferences;
 pub mod sftp_box;
 mod terminal_mouse;
 pub mod terminal_stage;

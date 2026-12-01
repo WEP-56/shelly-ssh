@@ -4,11 +4,8 @@
 //! 3. `PreferencesDialog` (`Ctrl+,`)：窗口外观、终端表面与字号光标、全局快捷键速查
 //! 4. `RemoveHostAlert`：移除主机二次确认框
 
-use cpui::{FileDialog, IconName, Key, Shortcut, Ui, t};
-use shelly_domain::{
-    AppLanguage, AppearanceMode, AuthMethod, CursorStyle, HostProfile, TerminalTone,
-    UserPreferences,
-};
+use cpui::{FileDialog, IconName, Key, Ui, t};
+use shelly_domain::{AuthMethod, HostProfile, UserPreferences};
 use zeroize::Zeroizing;
 
 pub const DIALOG_PALETTE: &str = "shelly-command-palette";
@@ -102,13 +99,19 @@ impl HostFormState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PrefsTab {
     #[default]
-    Window,
+    General,
+    Appearance,
     Terminal,
+    Connections,
+    Mcp,
     Shortcuts,
+    About,
 }
 
 #[derive(Debug, Default)]
 pub struct ModalActions {
+    pub startup: Option<bool>,
+    pub quit: bool,
     pub vault_action: Option<u8>,
     pub connect_host: Option<String>,
     pub quick_adhoc: Option<String>,
@@ -144,6 +147,9 @@ pub fn render_modals(
     host_form: &mut HostFormState,
     prefs: &mut UserPreferences,
     prefs_tab: &mut PrefsTab,
+    prefs_query: &mut String,
+    startup_enabled: bool,
+    startup_busy: bool,
     remove_target_alias: Option<&str>,
 ) -> ModalActions {
     let mut actions = ModalActions::default();
@@ -492,171 +498,15 @@ pub fn render_modals(
             });
         });
 
-    // ==================== 3. Preferences Dialog (Ctrl+,) ====================
-    ui.dialog(DIALOG_PREFERENCES)
-        .title(t!("prefs-title"))
-        .children(|ui| {
-            let tab_items = [
-                (PrefsTab::Window, t!("prefs-tab-window").to_string()),
-                (PrefsTab::Terminal, t!("prefs-tab-terminal").to_string()),
-                (PrefsTab::Shortcuts, t!("prefs-tab-shortcuts").to_string()),
-            ];
-            ui.tabs(prefs_tab, &tab_items);
-
-            match *prefs_tab {
-                PrefsTab::Window => {
-                    ui.column().w_fill().gap(12).children(|ui| {
-                        if ui.button(t!("host-import-config")).clicked() {
-                            actions.import_ssh_config = true;
-                        }
-                        ui.text(t!("vault-title")).font_semibold();
-                        ui.row().gap(6).children(|ui| {
-                            if ui.button(t!("vault-master-password")).small().clicked() {
-                                actions.vault_action = Some(0);
-                            }
-                            if ui.button(t!("vault-use-dpapi")).small().clicked() {
-                                actions.vault_action = Some(1);
-                            }
-                            if ui.button(t!("vault-lock")).small().clicked() {
-                                actions.vault_action = Some(2);
-                            }
-                            if ui.button(t!("vault-unlock")).small().clicked() {
-                                actions.vault_action = Some(3);
-                            }
-                        });
-                        // 外观主题：Paper / Obsidian
-                        setting_row(
-                            ui,
-                            &t!("prefs-appearance").to_string(),
-                            Some(&t!("prefs-appearance-note").to_string()),
-                            |ui| {
-                                let opts = [
-                                    (AppearanceMode::Paper, t!("prefs-paper").to_string()),
-                                    (AppearanceMode::Obsidian, t!("prefs-obsidian").to_string()),
-                                ];
-                                if ui.select(&mut prefs.appearance, &opts).w(136).changed() {
-                                    actions.prefs_changed = true;
-                                }
-                            },
-                        );
-
-                        // 纸白模式下的终端对比度表面：Sumi Ink / Archival Paper
-                        setting_row(
-                            ui,
-                            &t!("prefs-terminal-surface").to_string(),
-                            Some(&t!("prefs-terminal-surface-note").to_string()),
-                            |ui| {
-                                let opts = [
-                                    (TerminalTone::Ink, t!("prefs-ink-shell").to_string()),
-                                    (TerminalTone::Paper, t!("prefs-paper-shell").to_string()),
-                                ];
-                                if ui
-                                    .select(&mut prefs.terminal_tone, &opts)
-                                    .w(136)
-                                    .disabled(prefs.appearance == AppearanceMode::Obsidian)
-                                    .changed()
-                                {
-                                    actions.prefs_changed = true;
-                                }
-                            },
-                        );
-
-                        // CPUI .compact() 紧凑密度
-                        setting_row(
-                            ui,
-                            &t!("prefs-compact").to_string(),
-                            Some(&t!("prefs-compact-note").to_string()),
-                            |ui| {
-                                if ui.switch(&mut prefs.compact, "").changed() {
-                                    actions.prefs_changed = true;
-                                }
-                            },
-                        );
-
-                        // 界面语言实时切换：简体中文 / English
-                        setting_row(
-                            ui,
-                            &t!("prefs-language").to_string(),
-                            Some(&t!("prefs-language-note").to_string()),
-                            |ui| {
-                                let langs = [
-                                    (AppLanguage::ZhCn, "简体中文"),
-                                    (AppLanguage::EnUs, "English"),
-                                ];
-                                if ui.tabs(&mut prefs.language, &langs).changed() {
-                                    actions.prefs_changed = true;
-                                }
-                            },
-                        );
-                    });
-                }
-                PrefsTab::Terminal => {
-                    ui.column().w_fill().gap(12).children(|ui| {
-                        setting_row(
-                            ui,
-                            &t!("prefs-mono-size").to_string(),
-                            Some("Cascadia Mono / Consolas"),
-                            |ui| {
-                                let sizes = [
-                                    (12u32, "12 px"),
-                                    (13u32, "13 px"),
-                                    (14u32, "14 px"),
-                                    (15u32, "15 px"),
-                                ];
-                                if ui
-                                    .select(&mut prefs.terminal_font_size, &sizes)
-                                    .w(136)
-                                    .changed()
-                                {
-                                    actions.prefs_changed = true;
-                                }
-                            },
-                        );
-
-                        setting_row(ui, &t!("prefs-cursor-shape").to_string(), None, |ui| {
-                            let shapes = [
-                                (CursorStyle::Block, t!("prefs-cursor-block").to_string()),
-                                (CursorStyle::Bar, t!("prefs-cursor-bar").to_string()),
-                                (
-                                    CursorStyle::Underline,
-                                    t!("prefs-cursor-underline").to_string(),
-                                ),
-                            ];
-                            if ui.select(&mut prefs.cursor_style, &shapes).w(136).changed() {
-                                actions.prefs_changed = true;
-                            }
-                        });
-                    });
-                }
-                PrefsTab::Shortcuts => {
-                    ui.column().w_fill().gap(6).children(|ui| {
-                        for (desc, sc) in [
-                            (t!("prefs-sc-quick").to_string(), Shortcut::command('k')),
-                            (t!("prefs-sc-rail").to_string(), Shortcut::command('\\')),
-                            (t!("prefs-sc-split").to_string(), Shortcut::command('d')),
-                            (t!("prefs-sc-files").to_string(), Shortcut::command('e')),
-                            (t!("prefs-sc-ide").to_string(), Shortcut::command('i')),
-                            (t!("prefs-sc-save").to_string(), Shortcut::command('s')),
-                            (t!("prefs-sc-clear").to_string(), Shortcut::command('l')),
-                        ] {
-                            ui.row()
-                                .w_fill()
-                                .px(10)
-                                .py(6)
-                                .rounded_sm()
-                                .bg(theme.muted)
-                                .justify_between()
-                                .items_center()
-                                .children(|ui| {
-                                    ui.text(desc);
-                                    ui.kbd(sc);
-                                });
-                        }
-                    });
-                }
-            }
-        });
-
+    super::preferences::render(
+        ui,
+        prefs,
+        prefs_tab,
+        prefs_query,
+        startup_enabled,
+        startup_busy,
+        &mut actions,
+    );
     // ==================== 4. Remove Host Alert Dialog ====================
     let alias_text = remove_target_alias.unwrap_or("");
     let confirmed = ui
@@ -674,26 +524,4 @@ pub fn render_modals(
     }
 
     actions
-}
-
-fn setting_row(
-    ui: &mut Ui<'_>,
-    label: &str,
-    note: Option<&str>,
-    control: impl FnOnce(&mut Ui<'_>),
-) {
-    ui.row()
-        .w_fill()
-        .gap(12)
-        .justify_between()
-        .items_center()
-        .children(|ui| {
-            ui.column().gap(2).children(|ui| {
-                ui.text(label).font_medium();
-                if let Some(n) = note {
-                    ui.text(n).text_sm().muted();
-                }
-            });
-            control(ui);
-        });
 }

@@ -15,6 +15,7 @@ shelly-ssh.workspace = true
 shelly-terminal.workspace = true
 shelly-editor.workspace = true
 shelly-win32.workspace = true
+shelly-mcp.workspace = true
 cpui.workspace = true
 cpui-render.workspace = true
 cpui-icons.workspace = true

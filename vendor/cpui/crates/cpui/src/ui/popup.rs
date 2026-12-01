@@ -268,6 +268,8 @@ impl<'a> Ui<'a> {
             ui: self,
             id: dialog_id(key),
             title: None,
+            width: DIALOG_WIDTH,
+            padding: None,
         }
     }
 
@@ -902,9 +904,22 @@ pub struct Dialog<'u, 'a> {
     ui: &'u mut Ui<'a>,
     id: Id,
     title: Option<Range<u32>>,
+    width: f32,
+    padding: Option<f32>,
 }
 
 impl<'a> Dialog<'_, 'a> {
+    /// Preferred logical width; still constrained to the window's dialog margins.
+    pub fn width(mut self, width: f32) -> Self {
+        if width.is_finite() && width > 0.0 { self.width = width; }
+        self
+    }
+
+    /// Override the content inset, for dialogs with their own split-panel layout.
+    pub fn padding(mut self, padding: f32) -> Self {
+        if padding.is_finite() && padding >= 0.0 { self.padding = Some(padding); }
+        self
+    }
     /// The title, which also names the dialog for assistive technology.
     ///
     /// # Examples
@@ -945,7 +960,8 @@ impl<'a> Dialog<'_, 'a> {
         if shown <= 0.0 {
             return None;
         }
-        let panel = ui.dialog_panel(DIALOG_WIDTH, shown);
+        let mut panel = ui.dialog_panel(self.width, shown);
+        if let Some(padding) = self.padding { panel.1 = panel.1.p(padding); }
         let result = ui.modal(panel, (self.title, None), (open, shown), f).0;
         open.then_some(result)
     }

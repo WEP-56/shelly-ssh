@@ -4,6 +4,7 @@
 
 use cpui_render::Rect;
 pub mod clipboard;
+pub mod desktop;
 
 /// 窗口顶栏与边框的原生命中测试区域（单位：系统逻辑像素，客户区坐标）。
 #[derive(Debug, Clone, Default)]
@@ -256,8 +257,8 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use winit::window::Window;
     use super::WindowHitTest;
+    use winit::window::Window;
 
     pub struct WindowInput;
 
@@ -276,8 +277,8 @@ pub use imp::{WindowInput, attach_parent_console};
 
 #[cfg(test)]
 mod tests {
-    use cpui_render::Rect;
     use super::in_control_column;
+    use cpui_render::Rect;
 
     #[test]
     fn control_column_guards_nearby_gaps() {

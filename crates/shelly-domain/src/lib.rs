@@ -194,6 +194,8 @@ impl AppLanguage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserPreferences {
     #[serde(default)]
+    pub close_to_tray: bool,
+    #[serde(default)]
     pub window: WindowGeometry,
     pub appearance: AppearanceMode,
     pub terminal_tone: TerminalTone,
@@ -209,6 +211,7 @@ pub struct UserPreferences {
 impl Default for UserPreferences {
     fn default() -> Self {
         Self {
+            close_to_tray: false,
             window: WindowGeometry::default(),
             appearance: AppearanceMode::Paper,
             terminal_tone: TerminalTone::Ink,

@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 cpui-render.workspace = true
 winit.workspace = true
+sha2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

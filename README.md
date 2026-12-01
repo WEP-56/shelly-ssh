@@ -28,7 +28,13 @@
 
 ---
 
-## 快速编译与运行（M1 基座已就绪）
+## 下载、MCP 与后台运行
+
+GitHub Releases 提供 Windows x64 **Setup 安装包**与 **Portable 便携包**，两个包均附对应源码和许可证。偏好设置的「通用」页可以启用登录自启和关闭到托盘；托盘菜单支持恢复窗口与明确退出。
+
+`shelly.exe --mcp` 启动本地 stdio MCP 和实时监督窗口，提供列出连接、连接、执行命令、任务状态与断开五个工具。一个配置目录同时只允许一个进程；客户端配置与行为说明见 [`docs/08-mcp-and-desktop.md`](./docs/08-mcp-and-desktop.md)。
+
+## 快速编译与运行
 
 ```powershell
 # 开发模式运行（已开启依赖级 opt-level=2，软件光栅化满帧流畅）
@@ -41,7 +47,7 @@ cargo test --workspace
 cargo build --release --locked
 
 # 从已提交源码生成便携包（附源码与许可证）
-./scripts/package.ps1
+./scripts/package.ps1 -Installer
 ```
 
 ---
@@ -49,7 +55,7 @@ cargo build --release --locked
 ## 仓库现有资产与开工文档导航
 
 ### 现有资产与参考目录
-- [`crates/`](./crates/)：8 个分层 Workspace Crates（`shelly-domain` / `vault` / `ssh` / `terminal` / `editor` / `win32` / `app` / `shelly`），M1 完整 CPUI 界面与无边框顶栏已落地。
+- [`crates/`](./crates/)：9 个分层 Workspace Crates（`shelly-domain` / `vault` / `ssh` / `terminal` / `editor` / `win32` / `mcp` / `app` / `shelly`），M1 完整 CPUI 界面与无边框顶栏已落地。
 - [`vendor/cpui/`](./vendor/cpui/)：打好 Windows 无边框阴影与窗口控制补丁的 CPUI 引擎（改动清单见 [`PATCHES.md`](./vendor/cpui/PATCHES.md)）。
 - `example/`：已克隆好的上游参考源码（`cpui`、`Winc`、`winssh-pro`，供推进 M2~M4 后端时直接提取）。
 - [`icon.png`](./icon.png)：应用主图标设计源文件（1254×1254 PNG，已在 `crates/shelly/build.rs` 自动编译嵌入 `shelly.exe`）。

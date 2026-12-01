@@ -1,0 +1,89 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: always
+      RELEASE_TAG: ${{ github.ref_name }}
+      REF_TYPE: ${{ github.ref_type }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component clippy
+          rustup default 1.95.0
+      - name: Validate release version
+        run: |
+          if ($env:REF_TYPE -ne 'tag' -or $env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Run releases from a vX.Y.Z tag.' }
+          $metadata = cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed.' }
+          $version = ($metadata.packages | Where-Object name -eq 'shelly').version
+          if ($env:RELEASE_TAG -ne "v$version") { throw 'Tag does not match Cargo version.' }
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked --no-deps
+      - name: Build setup and portable distributions
+        run: ./scripts/package.ps1 -Installer
+      - name: Smoke test packaged executables
+        run: ./scripts/test-packages.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-release
+          path: |
+            target/packages/*-setup.exe
+            target/packages/*-portable.zip
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-release
+          path: release-assets
+      - name: Publish the verified packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          setup="release-assets/shelly-${version}-windows-x64-setup.exe"
+          portable="release-assets/shelly-${version}-windows-x64-portable.zip"
+          test -f "$setup" && test -f "$portable"
+          notes="docs/releases/${RELEASE_TAG}.md"
+          test -f "$notes"
+          cp "$notes" release-notes.md
+          printf '\nSHA-256:\n```text\n' >> release-notes.md
+          (cd release-assets && sha256sum ./*-setup.exe ./*-portable.zip) >> release-notes.md
+          printf '```\n' >> release-notes.md
+          if gh release view "$RELEASE_TAG" --json isDraft > existing-release.json 2>/dev/null; then
+            test "$(jq -r .isDraft existing-release.json)" = true || { echo 'Published release already exists; refusing to overwrite.'; exit 1; }
+            gh release upload "$RELEASE_TAG" "$setup" "$portable" --clobber
+            gh release edit "$RELEASE_TAG" --notes-file release-notes.md
+          else
+            gh release create "$RELEASE_TAG" "$setup" "$portable" --verify-tag --draft --title "Shelly $RELEASE_TAG" --notes-file release-notes.md
+          fi
+          gh release edit "$RELEASE_TAG" --draft=false --latest

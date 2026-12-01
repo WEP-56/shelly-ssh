@@ -3671,6 +3671,7 @@ dependencies = [
  "russh-sftp",
  "shelly-domain",
  "shelly-editor",
+ "shelly-mcp",
  "shelly-ssh",
  "shelly-terminal",
  "shelly-vault",
@@ -3706,6 +3707,23 @@ dependencies = [
  "unicode-segmentation",
  "winc-core",
  "winc-syntax",
+]
+
+[[package]]
+name = "shelly-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rand",
+ "russh",
+ "serde_json",
+ "shelly-domain",
+ "shelly-ssh",
+ "shelly-terminal",
+ "shelly-vault",
+ "tokio",
+ "tokio-util",
+ "uuid",
 ]
 
 [[package]]
@@ -3767,6 +3785,7 @@ name = "shelly-win32"
 version = "0.1.0"
 dependencies = [
  "cpui-render",
+ "sha2 0.10.9",
  "windows-sys 0.59.0",
  "winit",
 ]

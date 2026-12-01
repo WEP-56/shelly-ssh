@@ -20,6 +20,7 @@ shelly-terminal = { path = "crates/shelly-terminal" }
 shelly-editor = { path = "crates/shelly-editor" }
 shelly-win32 = { path = "crates/shelly-win32" }
 shelly-app = { path = "crates/shelly-app" }
+shelly-mcp = { path = "crates/shelly-mcp" }
 
 # CPUI 原生 CPU 渲染框架（含本地无边框窗口句柄薄补丁，详见 vendor/cpui/PATCHES.md）
 cpui = { path = "vendor/cpui/crates/cpui", features = ["png", "i18n"] }
@@ -69,6 +70,8 @@ features = [
     "Win32_System_Console",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_LibraryLoader",
     "Win32_Security_Cryptography",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",

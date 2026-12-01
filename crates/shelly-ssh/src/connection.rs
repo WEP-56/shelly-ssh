@@ -184,9 +184,12 @@ impl SshSession {
 }
 
 /// russh Channel 本身不在 Drop 时发 Close；握手失败或被取消也要显式收尾。
-pub(crate) struct PendingChannel(pub Option<Channel<Msg>>);
+pub struct PendingChannel(pub(crate) Option<Channel<Msg>>);
 impl PendingChannel {
-    pub(crate) async fn open(handle: Arc<Handle<SshHandler>>) -> Result<Self> {
+    pub fn channel_mut(&mut self) -> &mut Channel<Msg> {
+        self.0.as_mut().expect("pending channel")
+    }
+    pub async fn open(handle: Arc<Handle<SshHandler>>) -> Result<Self> {
         // russh allocates the channel before waiting for the peer's confirmation.
         // Keep that wait alive if the caller cancels: a late successful result must
         // still own a guard, so dropping the detached task's result sends Close.

@@ -259,7 +259,17 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         let trace = self.shared.trace;
         match event {
-            Event::Wake => self.redraw_all(),
+            Event::Wake => {
+                // Shelly tray windows still need to consume backend events while
+                // Windows suppresses paint messages for invisible windows.
+                for index in 0..self.views.len() {
+                    if self.views[index].window().is_some_and(|w| w.is_visible() == Some(false)) {
+                        self.frame(event_loop, index);
+                    } else {
+                        self.views[index].redraw();
+                    }
+                }
+            }
             Event::Appearance => {
                 self.views.iter_mut().for_each(View::system_appearance_changed);
             }

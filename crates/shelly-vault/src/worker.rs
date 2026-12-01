@@ -56,6 +56,9 @@ impl Drop for Inner {
 pub struct VaultStore(Arc<Inner>);
 
 impl VaultStore {
+    pub fn default_data_dir() -> PathBuf {
+        resolve_data_dir()
+    }
     /// 在进入 UI 事件循环前调用；启动完成后所有 IO 均在 Vault 线程。
     pub fn open_default() -> Result<Self> {
         Self::open(resolve_data_dir())

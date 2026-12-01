@@ -22,3 +22,8 @@ The following local extensions contain no new `unsafe` code. The original five-f
    - Added opt-in `Ui::track_pointer` / `Context::pointer_tracked`. Motion over the current topmost registered widget requests a frame even if its hover id stays the same. Held middle/right motion also requests frames. No timer or continuously repainting loop is introduced.
    - Shelly enables this for terminal any-motion reporting and Ctrl link hit testing; the renderer, canvas/IME and editor drawing contracts stay unchanged.
    - Native input-state regression in `app/view.rs`; opt-in/covered-widget regression in `tests/pointer_tracking.rs`. Terminal protocol and cross-pane release tests live in Shelly's own crates.
+
+6. **`crates/cpui/src/ui/popup.rs`**:
+   - Added optional `Dialog::width` and `Dialog::padding` for Shelly's Winc-inspired categorized settings. Defaults remain 512 logical pixels and the existing theme inset; width still respects window margins.
+7. **`crates/cpui/src/app/runner.rs`**:
+   - Backend `Wake` events explicitly process frames for invisible tray windows, since Windows does not reliably deliver paint events while hidden. Visible windows retain normal redraw scheduling. This lets file results and authentication prompts drain while the window is hidden; there is no polling timer.

@@ -24,6 +24,7 @@ use tokio::sync::mpsc as async_mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub enum Event {
+    StartupResult(Result<bool, String>),
     Files(crate::files::FileEvent),
     Prompt(UserPrompt),
     State {
