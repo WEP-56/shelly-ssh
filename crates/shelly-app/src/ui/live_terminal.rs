@@ -124,7 +124,12 @@ pub fn render(
             if link.is_some() {
                 ui.set_cursor(CursorIcon::Pointer);
             }
-            if !modal_open && (canvas.clicked() || canvas.secondary_clicked() || canvas.pressed()) {
+            if !modal_open
+                && (canvas.clicked()
+                    || canvas.secondary_clicked()
+                    || canvas.pressed()
+                    || canvas.hovered() && ui.input().middle_pressed)
+            {
                 ui.focus(&canvas);
                 focus = true;
             }
@@ -134,8 +139,25 @@ pub fn render(
             {
                 shelly_win32::clipboard::open_url(link);
             }
+            let reporting = !modal_open
+                && link.is_none()
+                && !ui.input().shift
+                && state == ConnectionState::Connected
+                && view.mode.intersects(Mode::MOUSE_MODE);
+            if !modal_open
+                && (reporting && view.mode.contains(Mode::MOUSE_MOTION) || ui.input().command)
+            {
+                ui.track_pointer(&canvas);
+            }
+            super::terminal_mouse::update(
+                live,
+                ui.input(),
+                coords,
+                canvas.hovered(),
+                reporting,
+                view.mode,
+            );
             if !modal_open && link.is_none() {
-                let reporting = view.mode.intersects(Mode::MOUSE_MODE) && !ui.input().shift;
                 if let Some((col, row)) = coords {
                     if !reporting && (canvas.pressed() || canvas.double_clicked()) {
                         let x = ui.pointer().unwrap().0;
@@ -146,38 +168,6 @@ pub fn render(
                             canvas.double_clicked(),
                             ((x - canvas.rect().x - 14.) / cell_width).fract() >= 0.5,
                         );
-                    } else if reporting {
-                        use shelly_terminal::mouse::{MouseEvent, encode as mouse};
-                        let mods = Modifiers {
-                            ctrl: ui.input().command,
-                            alt: false,
-                            shift: ui.input().shift,
-                        };
-                        let event = if canvas.pressed() && ui.input().pressed {
-                            Some(MouseEvent::Press(0))
-                        } else if canvas.focused() && ui.input().released {
-                            Some(MouseEvent::Release(0))
-                        } else if canvas.hovered() && live.last_mouse != Some((col, row)) {
-                            Some(MouseEvent::Motion(ui.input().down))
-                        } else {
-                            None
-                        };
-                        if let Some(bytes) = event.and_then(|e| mouse(e, col, row, mods, view.mode))
-                        {
-                            live.mouse_input(bytes);
-                        }
-                        if canvas.secondary_clicked() {
-                            for event in [MouseEvent::Press(2), MouseEvent::Release(2)] {
-                                if let Some(bytes) = mouse(event, col, row, mods, view.mode) {
-                                    live.mouse_input(bytes);
-                                }
-                            }
-                        }
-                    }
-                    if canvas.hovered() {
-                        live.last_mouse = Some((col, row));
-                    } else {
-                        live.last_mouse = None;
                     }
                 }
                 if canvas.hovered() && ui.input().scroll.abs() > 0.1 {
@@ -190,8 +180,8 @@ pub fn render(
                                     col,
                                     row,
                                     Modifiers {
-                                        ctrl: ui.input().command,
-                                        alt: false,
+                                        ctrl: ui.input().modifiers.ctrl,
+                                        alt: ui.input().modifiers.alt,
                                         shift: false,
                                     },
                                     view.mode,

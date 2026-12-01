@@ -425,6 +425,15 @@ impl<'a> Ui<'a> {
         self.ctx.grabbers.push(response.id);
     }
 
+    /// Requests a frame for pointer movement over this widget, including motion with no
+    /// button held. Call each frame that needs tracking; covered and disabled widgets do not
+    /// receive motion frames. Stationary pointers do not trigger continuous redraws.
+    pub fn track_pointer(&mut self, response: &Response) {
+        if !self.disabled && self.keyboard_in_scope() {
+            self.ctx.pointer_trackers.push(response.id);
+        }
+    }
+
     /// Focuses the widget of `response` (this or the previous frame) and scrolls it into view.
     ///
     /// Takes effect this frame. Widgets that cannot take focus, such as disabled ones, ignore it.

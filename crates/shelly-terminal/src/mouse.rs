@@ -3,7 +3,8 @@ use crate::{engine::Mode, keys::Modifiers};
 pub enum MouseEvent {
     Press(u8),
     Release(u8),
-    Motion(bool),
+    /// Held button (left = 0, middle = 1, right = 2), or unpressed movement.
+    Motion(Option<u8>),
     Wheel(bool),
 }
 pub fn encode(
@@ -17,15 +18,18 @@ pub fn encode(
         return None;
     }
     let (mut code, release) = match event {
-        MouseEvent::Press(button) => (button, false),
-        MouseEvent::Release(button) => (button, true),
-        MouseEvent::Motion(down) => {
-            if !mode.contains(Mode::MOUSE_MOTION) && !(down && mode.contains(Mode::MOUSE_DRAG)) {
+        MouseEvent::Press(button) if button < 3 => (button, false),
+        MouseEvent::Release(button) if button < 3 => (button, true),
+        MouseEvent::Motion(button) if button.is_none_or(|button| button < 3) => {
+            if !(mode.contains(Mode::MOUSE_MOTION)
+                || button.is_some() && mode.contains(Mode::MOUSE_DRAG))
+            {
                 return None;
             }
-            (if down { 32 } else { 35 }, false)
+            (32 + button.unwrap_or(3), false)
         }
         MouseEvent::Wheel(up) => (if up { 64 } else { 65 }, false),
+        _ => return None,
     };
     code += u8::from(mods.shift) * 4 + u8::from(mods.alt) * 8 + u8::from(mods.ctrl) * 16;
     let x = col + 1;
@@ -82,7 +86,7 @@ mod tests {
             encode(MouseEvent::Release(0), 9, 4, mods(), mode).unwrap(),
             b"\x1b[<0;10;5m"
         );
-        assert!(encode(MouseEvent::Motion(true), 9, 4, mods(), mode).is_none());
+        assert!(encode(MouseEvent::Motion(Some(0)), 9, 4, mods(), mode).is_none());
         assert_eq!(
             encode(
                 MouseEvent::Wheel(true),
@@ -116,7 +120,7 @@ mod tests {
         );
         assert_eq!(
             encode(
-                MouseEvent::Motion(false),
+                MouseEvent::Motion(None),
                 0,
                 0,
                 mods(),
@@ -125,5 +129,41 @@ mod tests {
             .unwrap(),
             b"\x1b[<35;1;1M"
         );
+    }
+
+    #[test]
+    fn middle_and_right_drag_preserve_buttons_and_modifiers() {
+        let modifiers = Modifiers {
+            ctrl: true,
+            alt: true,
+            shift: false,
+        };
+        let mode = Mode::MOUSE_DRAG | Mode::SGR_MOUSE;
+        for button in 0..3 {
+            assert_eq!(
+                encode(MouseEvent::Press(button), 2, 3, modifiers, mode).unwrap(),
+                format!("\x1b[<{};3;4M", button + 24).as_bytes()
+            );
+            assert_eq!(
+                encode(MouseEvent::Motion(Some(button)), 2, 3, modifiers, mode).unwrap(),
+                format!("\x1b[<{};3;4M", button + 56).as_bytes()
+            );
+            assert_eq!(
+                encode(MouseEvent::Release(button), 2, 3, modifiers, mode).unwrap(),
+                format!("\x1b[<{};3;4m", button + 24).as_bytes()
+            );
+            let legacy = encode(
+                MouseEvent::Release(button),
+                2,
+                3,
+                modifiers,
+                Mode::MOUSE_DRAG,
+            )
+            .unwrap();
+            assert_eq!(legacy, [27, b'[', b'M', 59, 35, 36]);
+        }
+        assert!(encode(MouseEvent::Motion(None), 0, 0, modifiers, mode).is_none());
+        assert!(encode(MouseEvent::Press(9), 0, 0, modifiers, mode).is_none());
+        assert!(encode(MouseEvent::Motion(Some(9)), 0, 0, modifiers, mode).is_none());
     }
 }

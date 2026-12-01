@@ -606,6 +606,18 @@ pub struct Input {
     pub down: bool,
     /// Secondary button pressed.
     pub secondary: bool,
+    /// Secondary button released.
+    pub secondary_released: bool,
+    /// Secondary button held.
+    pub secondary_down: bool,
+    /// Middle button pressed.
+    pub middle_pressed: bool,
+    /// Middle button released.
+    pub middle_released: bool,
+    /// Middle button held.
+    pub middle_down: bool,
+    /// The window lost focus this frame. Held buttons and modifiers have been reset.
+    pub focus_lost: bool,
     /// The press was cancelled (a touch became a drag). Its release is not a click.
     pub cancel: bool,
     /// Vertical scroll in logical pixels, positive downwards.
@@ -622,6 +634,8 @@ pub struct Input {
     pub shift: bool,
     /// Command (macOS) or Control held, which toggles rows in a multiple selection.
     pub command: bool,
+    /// Physical modifier state, including Alt and Control independently of the platform command key.
+    pub modifiers: Mods,
     /// Key presses, including those also in `keys` and `text`.
     pub shortcuts: Vec<Shortcut>,
     /// Typed or committed text.
@@ -647,11 +661,32 @@ impl Input {
     pub(crate) fn end_frame(&mut self) {
         (self.pressed, self.released, self.cancel) = (false, false, false);
         self.secondary = false;
+        self.secondary_released = false;
+        self.middle_pressed = false;
+        self.middle_released = false;
+        self.focus_lost = false;
         (self.scroll, self.scroll_x, self.touch_scroll) = (0.0, 0.0, false);
         self.keys.clear();
         self.dropped.clear();
         self.file_dialog = None;
         self.shortcuts.clear();
         self.text.clear();
+    }
+
+    /// Cancel pointer presses and held state when the native window loses focus.
+    pub(crate) fn lose_focus(&mut self) {
+        (
+            self.pressed,
+            self.released,
+            self.secondary,
+            self.secondary_released,
+        ) = (false, false, false, false);
+        (self.middle_pressed, self.middle_released) = (false, false);
+        (self.down, self.secondary_down, self.middle_down) = (false, false, false);
+        (self.shift, self.command) = (false, false);
+        self.modifiers = Mods::default();
+        self.pointer = None;
+        self.cancel = true;
+        self.focus_lost = true;
     }
 }

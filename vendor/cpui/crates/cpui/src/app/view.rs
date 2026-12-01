@@ -525,7 +525,12 @@ impl View {
                 let p = position.to_logical::<f32>(scale);
                 self.ctx.input.pointer = Some((p.x, p.y));
                 // Pointer motion redraws only on hover change or drag.
-                if self.ctx.hover_changed() || self.ctx.input.down {
+                if self.ctx.hover_changed()
+                    || self.ctx.input.down
+                    || self.ctx.input.secondary_down
+                    || self.ctx.input.middle_down
+                    || self.ctx.pointer_tracked()
+                {
                     self.redraw();
                 }
             }
@@ -535,31 +540,14 @@ impl View {
                     self.redraw();
                 }
             }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => {
-                let input = &mut self.ctx.input;
-                input.touch = false;
-                match state {
-                    ElementState::Pressed => (input.pressed, input.down) = (true, true),
-                    ElementState::Released => (input.released, input.down) = (true, false),
+            WindowEvent::MouseInput { state, button, .. } => {
+                if pointer_button(&mut self.ctx.input, button, state) {
+                    if trace && state == ElementState::Pressed {
+                        eprintln!("cpui: {button:?} press at {:?}", self.ctx.input.pointer);
+                    }
+                    self.touched = true;
+                    self.redraw();
                 }
-                self.touched = true;
-                self.redraw();
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Right,
-                ..
-            } => {
-                (self.ctx.input.secondary, self.ctx.input.touch) = (true, false);
-                if trace {
-                    eprintln!("cpui: secondary press at {:?}", self.ctx.input.pointer);
-                }
-                self.touched = true;
-                self.redraw();
             }
             WindowEvent::Touch(touch) => {
                 let p = touch.location.to_logical::<f32>(scale);
@@ -596,12 +584,14 @@ impl View {
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
+                self.ctx.input.modifiers = platform::mods(self.modifiers);
                 self.ctx.input.shift = self.modifiers.shift_key();
                 self.ctx.input.command = if platform::apple_keys() {
                     self.modifiers.super_key()
                 } else {
                     self.modifiers.control_key()
                 };
+                self.redraw();
             }
             WindowEvent::KeyboardInput {
                 event,
@@ -647,6 +637,11 @@ impl View {
                 }
                 if let Some(surface) = &mut self.surface {
                     surface.renderer.set_foreground(focused);
+                }
+                if !focused {
+                    self.modifiers = Default::default();
+                    self.ctx.input.lose_focus();
+                    self.redraw();
                 }
                 // On Windows all windows of a thread share one input context: place the
                 // candidates again, as another window may have moved them.
@@ -802,6 +797,30 @@ impl View {
     }
 }
 
+/// Keep per-frame edges separate from physical held state for each supported button.
+fn pointer_button(input: &mut crate::Input, button: MouseButton, state: ElementState) -> bool {
+    let (pressed, released, down) = match button {
+        MouseButton::Left => (&mut input.pressed, &mut input.released, &mut input.down),
+        MouseButton::Right => (
+            &mut input.secondary,
+            &mut input.secondary_released,
+            &mut input.secondary_down,
+        ),
+        MouseButton::Middle => (
+            &mut input.middle_pressed,
+            &mut input.middle_released,
+            &mut input.middle_down,
+        ),
+        _ => return false,
+    };
+    input.touch = false;
+    match state {
+        ElementState::Pressed => (*pressed, *down) = (true, true),
+        ElementState::Released => (*released, *down) = (true, false),
+    }
+    true
+}
+
 /// A late answer can arrive after another window took the same name and opened the same dialog.
 fn finish_file_dialog(pending: &mut Option<Arc<Id>>, request: &Arc<Id>) -> Option<Id> {
     pending.take_if(|current| Arc::ptr_eq(current, request)).map(|id| *id)
@@ -849,6 +868,46 @@ fn named_key(key: NamedKey) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_mouse_buttons_hold_across_frames_and_reset_on_focus_loss() {
+        let mut input = crate::Input::default();
+        assert!(pointer_button(
+            &mut input,
+            MouseButton::Middle,
+            ElementState::Pressed
+        ));
+        assert!(pointer_button(
+            &mut input,
+            MouseButton::Right,
+            ElementState::Pressed
+        ));
+        assert!(
+            input.middle_pressed && input.middle_down && input.secondary && input.secondary_down
+        );
+        assert!(!input.pressed && !input.down);
+        input.end_frame();
+        assert!(!input.middle_pressed && !input.secondary);
+        assert!(input.middle_down && input.secondary_down);
+        pointer_button(&mut input, MouseButton::Middle, ElementState::Released);
+        assert!(input.middle_released && !input.middle_down && input.secondary_down);
+        input.modifiers = platform::mods(ModifiersState::ALT | ModifiersState::CONTROL);
+        input.command = true;
+        input.pointer = Some((10.0, 20.0));
+        assert!(input.modifiers.alt && input.modifiers.ctrl);
+        input.lose_focus();
+        assert!(input.focus_lost && input.cancel);
+        assert!(!input.secondary_down && !input.middle_down && !input.command);
+        assert_eq!(input.modifiers, Default::default());
+        assert!(input.pointer.is_none());
+        input.end_frame();
+        assert!(!input.focus_lost && !input.cancel);
+        assert!(!pointer_button(
+            &mut input,
+            MouseButton::Back,
+            ElementState::Pressed
+        ));
+    }
 
     #[test]
     fn an_old_dialog_cannot_consume_a_new_request_with_the_same_id() {

@@ -254,6 +254,8 @@ pub struct Context {
     pub(crate) last_tree_lines: Vec<TreeLine>,
     /// Widgets that handle drags themselves: dragging on them does not scroll.
     pub(crate) grabbers: Vec<Id>,
+    /// Widgets that need motion events even without a held button or hover change.
+    pub(crate) pointer_trackers: Vec<Id>,
     pub(crate) scrollers: Vec<(Id, u32)>,
     /// Canvas nodes declared to fill themselves with an opaque color.
     pub(crate) opaque: Vec<u32>,
@@ -440,6 +442,7 @@ impl Context {
             tree_lines: Vec::new(),
             last_tree_lines: Vec::new(),
             grabbers: Vec::new(),
+            pointer_trackers: Vec::new(),
             scrollers: Vec::new(),
             opaque: Vec::new(),
             cmds: Vec::new(),
@@ -685,10 +688,15 @@ impl Context {
         self.relayout = false;
         self.fade_theme();
         let input = &self.input;
-        let dragged = input.down && input.pointer != self.last_pointer;
+        let dragged = (input.down || input.secondary_down || input.middle_down)
+            && input.pointer != self.last_pointer;
         self.settle = input.pressed
             || input.secondary
             || input.released
+            || input.secondary_released
+            || input.middle_pressed
+            || input.middle_released
+            || input.focus_lost
             || input.cancel
             || dragged
             || !input.keys.is_empty()
@@ -746,6 +754,7 @@ impl Context {
         std::mem::swap(&mut self.tree_lines, &mut self.last_tree_lines);
         self.tree_lines.clear();
         self.grabbers.clear();
+        self.pointer_trackers.clear();
         self.scrollers.clear();
         self.opaque.clear();
         self.cmds.clear();

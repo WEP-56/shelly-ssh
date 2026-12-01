@@ -16,6 +16,10 @@ pub struct LiveTerminal {
     pub find_open: bool,
     pub find_query: String,
     pub last_mouse: Option<(usize, usize)>,
+    /// Buttons whose presses were sent to this PTY (left, middle, right).
+    pub mouse_buttons: [bool; 3],
+    pub mouse_position: Option<(usize, usize)>,
+    pub mouse_mode: crate::engine::Mode,
 }
 impl std::fmt::Debug for LiveTerminal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -40,6 +44,9 @@ impl LiveTerminal {
             find_open: false,
             find_query: String::new(),
             last_mouse: None,
+            mouse_buttons: [false; 3],
+            mouse_position: None,
+            mouse_mode: crate::engine::Mode::empty(),
         }
     }
     pub fn refresh(&mut self) {

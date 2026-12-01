@@ -73,6 +73,12 @@ impl Context {
         (self.topmost(&self.hits)).is_some_and(|(id, _)| self.grabbers.contains(&id))
     }
 
+    /// Whether the topmost widget requests pointer motion frames via [`crate::Ui::track_pointer`].
+    pub fn pointer_tracked(&self) -> bool {
+        self.topmost(&self.hits)
+            .is_some_and(|(id, _)| self.pointer_trackers.contains(&id))
+    }
+
     /// Scroll area being dragged or flinging.
     pub(crate) fn scrolling(&self) -> Option<Id> {
         self.inertia.target()

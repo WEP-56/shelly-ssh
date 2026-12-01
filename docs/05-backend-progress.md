@@ -37,8 +37,8 @@
 
 - 窗口保存普通尺寸/位置与最大化状态，最小化不覆盖尺寸；重启检查原位置是否仍在可用显示器上。用户状态写入继续通过 Vault 后台队列，窗口变化后延迟合并保存。UI 事件循环退出后显式等待 Vault 写入屏障，保证仍有 SSH 任务持有 Vault 时也先排空配置写入。
 - 终端 Ctrl+F 在历史中搜索字面文本（区分大小写），上一处/下一处以选区高亮并滚动定位；Ctrl 点击可见 HTTP/HTTPS URL 或 OSC8 网页链接交给浏览器。
-- 右键菜单粘贴读取本机 Unicode 剪贴板，仍经过终端 Bracketed Paste 和控制字节过滤。鼠标报告覆盖传统/UTF-8/SGR 编码、点击/拖动/移动和滚轮；Shift 保留本地选择。CPUI 当前没有中键/Alt 按住状态的完整输入接口，相关鼠标修饰行为仍需补齐。
-- Windows MSVC 构建配置使用静态 C 运行时，便携包由 `scripts/package.ps1` 生成，含 `data/`、许可证、当前提交源码 ZIP 和 SHA-256。当前构建约 12.63 MiB，不再宣称旧 M1 的约 5 MB。
+- 右键菜单粘贴读取本机 Unicode 剪贴板，仍经过终端 Bracketed Paste 和控制字节过滤。鼠标报告覆盖传统/UTF-8/SGR 编码、左/中/右键的真实按下、拖动与松开，以及移动和滚轮；Alt/Control 使用原生物理修饰状态。Shift 保留本地选择。失焦或弹窗出现时释放已报告的按键；远端程序退出鼠标模式后不再发送旧协议序列。
+- Windows MSVC 构建配置使用静态 C 运行时，便携包由 `scripts/package.ps1` 生成，含 `data/`、许可证、当前提交源码 ZIP 和 SHA-256。本轮鼠标输入补齐后的 Release 为 13,322,752 字节（约 12.71 MiB），不再宣称旧 M1 的约 5 MB。
 - Agent 认证遵守 `IdentitiesOnly=yes`：只提交能从已配置 IdentityFile/.pub 读取到的公钥，缺少可读取身份时明确失败；协议测试覆盖不匹配身份不进行认证。
 
 ## 会话生命周期与大数据收发
@@ -51,7 +51,7 @@
 ## 验证证据
 
 - `cargo check --workspace --locked` 与 `cargo build --locked` 通过。
-- 工作区测试：存储/导入 11 项、SSH/SFTP/传输协议 21 项、终端 6 项、应用 13 项、编辑器 10 项、Win32 2 项，共 63 项；另有 4 项手动截图、1 项本机大传输与 1 项真实 Linux 检查（默认忽略）。流水线最终参数下的全量回归见 `target/pipeline-final-workspace-tests.log`。
+- 工作区测试：存储/导入 11 项、SSH/SFTP/传输协议 21 项、终端 7 项、应用 17 项、编辑器 10 项、Win32 2 项，共 68 项；另有 4 项手动截图、1 项本机大传输与 1 项真实 Linux 检查（默认忽略）。流水线阶段的 63 项回归见 `target/pipeline-final-workspace-tests.log`，鼠标支持补齐后的 68 项见 `target/terminal-input-workspace-tests.log`。
 - 新增流水线协议回归：独立延迟和乱序回复下的有界请求数、短读补齐、未知大小和空文件、长度不一致/无效回复拒绝发布、写入失败保留原文档，以及上传/下载取消后临时文件清理与同一 SFTP 通道复用。
 - 新增测试覆盖分屏等待握手时主终端/SFTP继续工作、取消后晚到确认的关闭、单 PTY 重开与连接丢失、重置终端模式、重载期间继续编辑、拖选静止在视口外继续滚动和松开停止。
 - 新增 4 MiB 单次输入完整回显，同时另一 Shell 完成 8 次短输入；复现并修复批量双向写出阻塞，本机回环约 0.13 秒。另用 64 字节容量的模拟套接字验证双方同时写入 8 KiB 时仍能前进，关闭后不遗留读取任务。
@@ -64,7 +64,7 @@
 - SSH 测试启动本机临时 russh 服务端，验证密码、Vault 私钥、加密 ECDSA、Windows 命名管道 Agent 签名、SOCKS5、跳板、指纹拒绝/变化时不发送凭据、PTY 拒绝、分屏及单通道关闭。
 - 离屏输入测试验证聚焦画布发送 UTF-8 和 Ctrl+C，认证弹窗打开时输入不会流入后台终端。
 - 真实终端离屏截图：`cargo test -p shelly-app render_live_terminal_qa -- --ignored`，输出 `target/preview-live-terminal.png`；已检查中文宽字符、ANSI 背景、粗体/斜体/下划线。修复过尾随占位格背景覆盖汉字右半边的问题。
-- Windows 独立便携测试目录启动检查已进行，未读取或修改日常 Shelly 配置。真实 Linux 上的 vim/htop/tmux、真实 Pageant、网络异常压力测试仍待执行，不能视为已经验收。
+- Windows 独立便携测试目录启动检查已进行，未读取或修改日常 Shelly 配置。2026-12-01 用户随后确认真实 PTY、vim/已安装的 htop 或 btop/tmux、中文 IME、双终端、Classic/IDE、远端文件闭环、焦点与主密码等原清单交互通过；高 DPI/多屏未测，详见 `docs/06-interactive-acceptance.md`。真实 Pageant、受控网络异常不在这次清单反馈范围内。
 - 2026-12-01 首次真实 Linux 验收误把连接文件中的 `key` 字段作为密码；用户指出独立密码文件后，OpenSSH 与 Shelly 均成功完成密码认证，服务端公钥与本机已有 known_hosts 匹配。已通过目录浏览、UTF-8/LF 原子保存、mode/owner 保留、旧版本冲突拒绝、脚本运行及 sudo SFTP；一次小文件保存往返实测约 6207ms。逐块请求版本的 16 MiB 上传+下载及逐字节一致性通过，期间 6 次并发 exec 通过；传输约 594728ms，完整测试 616.75s，远端临时目录已清理。此结果保留为优化前基线，日志为 `target/live-linux-acceptance.log`。
 - 独立密码文件解析专项测试通过，覆盖保留前后空格、移除 BOM/行尾及拒绝多行密码；它是上述 58 项工作区回归之后新增的测试。
 - `cargo clippy --workspace --all-targets --locked --no-deps` 已执行通过，仍有代码风格建议，尚未作为零警告门禁。
@@ -89,7 +89,7 @@
 - 本机模拟通过短读补齐、回复乱序、请求窗口上限、错误/取消清理、空文件、未知大小和异常长度回归。最终工作区 63 项通过，`cargo build --locked` 成功；一次 PDB 链接/复制遇到既有 Windows OS error 483，重试后通过。
 - 最终参数下的 256 MiB 本机上传+下载及 20 次终端回显通过，耗时 5.74 s，日志为 `target/pipeline-final-loopback.log`。Clippy 全工作区检查及最终 SSH crate 复检通过，仍有既有样式警告。
 - 已准备独立 Debug 便携测试目录 `target/native-qa-pipeline-20261201/`（含空 `data/`），供按人工清单测试。该目录不是正式 Release 包，交接中的旧 Release ZIP 仍对应旧提交。
-- 用户将按自己的节奏执行窗口交互测试并集中反馈；vim/htop/tmux、IME、布局切换和高 DPI 等人工项目继续记为待反馈。
+- 人工交互清单已经用户在 2026-12-01 确认通过，高 DPI/多屏除外。此反馈没有提供逐项计时，保留上面的协议测量，不将主观使用体验换算为延迟指标。
 
 ## Windows Release 测量（2026-12-01）
 
@@ -104,9 +104,9 @@
 
 - GitHub 最新正式发布已核实为 `v0.1.2`，发布时间为 2026-12-01 11:44:31（Asia/Shanghai），标签指向 `fce0789666f73f830586b4c22346923a8261608b`。
 - 原 vendor 实际来自 `195fdd1` 发布前快照，Cargo 版本号已经是 0.1.2，但 `PATCHES.md` 误记为 0.1.1。光标、IME、非拉丁键盘快捷键等修复已在旧快照中；此次补齐正式标签剩余的 23 个文件，包含 CJK 标点上下文选字、文字形状缓存、Windows/Wayland 局部呈现与数字输入无障碍修复。
-- 已逐一核对标签的 352 个普通文件：仅 `app.rs`、`app/runner.rs`、`app/view.rs`、`context.rs`、`window.rs` 保留 Shelly 既有差异；没有缺失文件。无边框阴影、窗口句柄、最大化和尺寸控制补丁未被覆盖，`Cargo.lock` 中 CPUI 三个 crate 保持 0.1.2。来源和补丁清单见 `vendor/cpui/PATCHES.md`，本机审计见 `target/cpui012-source-audit.json`。
+- 在同步提交 `459796f` 逐一核对标签的 352 个普通文件：当时仅 `app.rs`、`app/runner.rs`、`app/view.rs`、`context.rs`、`window.rs` 保留 Shelly 既有差异；没有缺失文件。无边框阴影、窗口句柄、最大化和尺寸控制补丁未被覆盖，`Cargo.lock` 中 CPUI 三个 crate 保持 0.1.2。随后新增鼠标输入扩展，当前完整补丁清单见 `vendor/cpui/PATCHES.md`；`target/cpui012-source-audit.json` 保留为同步时的审计记录。
 - 上游测试：`cargo test --manifest-path vendor/cpui/Cargo.toml -p cpui -p cpui-render --lib --tests --features cpui/png,cpui/i18n --locked --target-dir target/cpui-tests`，**587 项通过，14 项默认忽略**。包含双向文本/光标、IME composition、模态焦点、中文标点、单元格裁剪和局部呈现区域测试；日志 `target/cpui012-upstream-tests.log`。
-- 升级后 Shelly 工作区 **63 项通过**，构建成功。另运行 4 项离屏截图测试并检查 7 张结果，覆盖 Paper/Obsidian、Classic/IDE、真实终端网格、Winc 中文/emoji/选区及保存冲突提示；日志 `target/cpui012-visual-tests.log`。窗口切换后的系统 IME 候选框、高 DPI 与真实 TUI 继续等待人工反馈，未由离屏测试替代。
+- 升级后 Shelly 工作区 **63 项通过**，构建成功。另运行 4 项离屏截图测试并检查 7 张结果，覆盖 Paper/Obsidian、Classic/IDE、真实终端网格、Winc 中文/emoji/选区及保存冲突提示；日志 `target/cpui012-visual-tests.log`。用户随后确认原清单中的系统 IME 和真实 TUI 通过，高 DPI/多屏仍待测；反馈未记录准确运行版本，不能由此推定每个后续补丁均已真机验证。
 - 包含 SFTP 优化和本次 CPUI 同步的新 Debug 便携测试版：`target/native-qa-cpui012-20261201/shelly.exe`，SHA-256 `4c52d2330f990e59271e56c2d8f2ade997c70ffede7ddbbcfaab1e9e59e473c0`。旧 `native-qa-pipeline-20261201` 目录保留，新的空 `data/` 独立保存测试配置。
 
 ## 文档与参考项目差异
@@ -117,13 +117,23 @@
 - Waker 仅请求绘制；字节先在后台进入终端解析器，UI 通过 revision 读取快照。
 - SQLite 目前保存 JSON 格式的主机元数据、独立凭据密文及已知主机记录，尚未逐字段实现原设计模板中的所有表列。
 
+## 终端鼠标输入补齐（2026-12-01）
+
+- CPUI 保留原有画布、IME 和渲染基础，仅扩充输入边沿/按住状态：中键、右键释放、物理修饰键、失焦通知。`Ui::track_pointer` 按需请求指针移动帧，顶层控件命中有效且无覆盖时生效，静止指针不持续重绘。Shell 普通悬停不启用连续移动报告；远端请求 any-motion 或按住 Ctrl 检测链接时启用。
+- 每个 PTY 记录真正发送过按下的按钮，拖动和释放不串入其他窗格。拖出窗口使用最后位置释放；同一帧快速按放保留顺序，切换标签错过释放边沿时按物理状态校正。右键报告不再伪造立即松开，触摸长按仍兼容完整右击。
+- 新增 4 项应用测试和 1 项协议测试，覆盖三键及 Alt/Control 编码、跨窗格拖动、失焦/Shift/模态框清理、协议退出、同帧按放、原画布中的中键/滚轮，以及手动关闭报告后不再发旧序列。
+- CPUI `cpui` crate 的 lib/integration 测试 **445 项通过、14 项默认忽略**，包含新增原生按钮状态和 topmost motion 路由用例；日志 `target/terminal-input-cpui-tests.log`。最终失焦清理修改单独复检通过。此前已通过的 `cpui-render` 144 项本轮未改动。
+- 全工作区 **68 项通过**；`cargo clippy -p shelly-app -p shelly-terminal --all-targets --locked --no-deps` 通过，仍有样式建议，日志 `target/terminal-input-clippy.log`。Release 构建成功，日志 `target/terminal-input-release-build.log`。
+- 独立 Release 测试目录 `target/native-qa-input-20261201/` 已生成，内含 `shelly.exe`、空 `data/` 与最新交互清单。exe 为 13,322,752 字节，SHA-256 `f2e4b8bc0f42524f63b18b693f6437ee7c612f929b279479481193442b1dc6ab`。这是本机测试产物，旧的带源码正式 ZIP 未随之更新。
+- 用户已确认原清单的 TUI、中文 IME、布局、文件操作、焦点与主密码交互通过。本轮新增鼠标三键/修饰键和状态恢复两项在该反馈后交付，独立标为新版真机待测；高 DPI/多屏继续待测。离屏和协议用例只证明已覆盖的自动化行为。
+
 ## 下一阶段与未完成验收
 
-1. 继续完成 M2 验收：真实 Linux/Agent/Pageant 验证、鼠标中键/Alt、输入焦点与快捷键冲突压力检查、网络异常测试。主密码交互需要进一步做界面回归。
+1. 继续完成 M2 验收：真实 Agent/Pageant、鼠标中键/Alt 新版真机回归、受控网络异常与长时间快捷键压力检查。真实 Linux 基础与原清单的焦点、主密码交互已通过；鼠标中键/Alt 的输入和协议链路已补齐。
 2. M3 验收：有界流水线已接入；继续在不同带宽/RTT 下测吞吐与终端延迟，以及真实 OpenSSH/Linux 的 sudoers/权限、断线及大目录行为。当前传输只处理普通文件，目录递归上传/下载和覆盖策略尚未提供。
-3. M4 验收：真实远程配置/脚本编辑回归、查找选项、ACL/xattr 策略及大文本性能测量。拖选跨视口滚动与冲突重载已接通并完成本机测试；保存耗时受文件大小与网络 RTT 影响，原路线图中的固定 20ms 不能作为通用保证。
+3. M4 后续：查找选项、ACL/xattr 策略及大文本性能测量。真实脚本编辑/保存和冲突清单已获用户确认；拖选跨视口滚动与冲突重载已接通并完成本机测试。保存耗时受文件大小与网络 RTT 影响，原路线图中的固定 20ms 不能作为通用保证。
 4. M5 后续验收：窗口/终端搜索的长时间使用和高 DPI 多屏检查、真实会话内存及启动时间测量。功能增多后按实际产物记录体积，不沿用 M1 的 4.53MB 数值。
 
 保持 GPL-3.0-only；第三方来源和许可证见根 `NOTICE` 与 `licenses/`。SFTP 流水线自身未改动 UI 基础；随后 CPUI 按用户要求同步正式 0.1.2，原本的窗口扩展继续保留。
 
-真实窗口交互的独立便携配置步骤、操作清单和结果记录要求见 [`06-interactive-acceptance.md`](./06-interactive-acceptance.md)。这些人工验收仍为待测。
+真实窗口交互的独立便携配置步骤与验收结果见 [`06-interactive-acceptance.md`](./06-interactive-acceptance.md)。原清单除高 DPI/多屏外已经用户确认通过；后续新增项目单独列出，避免将旧反馈套用于新改动。
