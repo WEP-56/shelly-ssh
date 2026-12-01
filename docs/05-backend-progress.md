@@ -29,7 +29,7 @@
 - `vendor/winc` 保留上游 `winc-core`、`winc-syntax`、`winc-emoji` 原始源码、测试、语言定义与 DFA 数据，附独立语法生成工具和许可证。仅适配工作区清单与 LF 检出规则，未引入 Winc GUI。
 - `shelly-editor` 改用 Rope，撤销记录每次修改的事务而非复制全文；支持字素移动、Shift 选区、鼠标拖选、多行缩进/反缩进、复制/剪切、Undo/Redo、Ctrl+F 查找与替换（全部替换为一个事务）。
 - 拖选越过视口边缘后按 CPUI 帧时钟自动滚动，速度与 Winc 一致，按距离限制在每秒 6–120 行/列；延迟帧最多计算 100ms。松开、弹窗和文档边界会停止；指针不动且选区未变化时不增加绘制版本。
-- 高亮保留跨行状态并在编辑后局部失效；沿用 CPUI custom/canvas 绘制，加入水平滚动、Unicode 显示列映射、中文/emoji/Tab 的光标定位。超长行仅分配可见片段，远距离跳转时采用有界回看高亮，可能暂时缺少超长跨行结构的准确状态。
+- 高亮保留跨行状态并在编辑后局部失效；沿用 CPUI custom/canvas 绘制，加入水平滚动、Unicode 显示列映射、中文/emoji/Tab 的光标定位。超长行仅分配可见片段，远距离跳转时采用有界回看高亮，超过回看范围的跨行结构可能着色不准确。
 - 打开仍受 10 MiB 限制，编辑操作超过 20 MiB 或全部替换超过 100,000 处时拒绝操作；远端保存仍受 10 MiB 编码后大小限制。
 - 每次重新打开文档生成新的身份，旧保存回复不会将新文档误标为已保存。取消会话或网络任务后，已失效的认证弹窗会自动关闭。
 
@@ -38,7 +38,7 @@
 - 窗口保存普通尺寸/位置与最大化状态，最小化不覆盖尺寸；重启检查原位置是否仍在可用显示器上。用户状态写入继续通过 Vault 后台队列，窗口变化后延迟合并保存。UI 事件循环退出后显式等待 Vault 写入屏障，保证仍有 SSH 任务持有 Vault 时也先排空配置写入。
 - 终端 Ctrl+F 在历史中搜索字面文本（区分大小写），上一处/下一处以选区高亮并滚动定位；Ctrl 点击可见 HTTP/HTTPS URL 或 OSC8 网页链接交给浏览器。
 - 右键菜单粘贴读取本机 Unicode 剪贴板，仍经过终端 Bracketed Paste 和控制字节过滤。鼠标报告覆盖传统/UTF-8/SGR 编码、左/中/右键的真实按下、拖动与松开，以及移动和滚轮；Alt/Control 使用原生物理修饰状态。Shift 保留本地选择。失焦或弹窗出现时释放已报告的按键；远端程序退出鼠标模式后不再发送旧协议序列。
-- Windows MSVC 构建配置使用静态 C 运行时，便携包由 `scripts/package.ps1` 生成，含 `data/`、许可证、当前提交源码 ZIP 和 SHA-256。本轮鼠标输入补齐后的 Release 为 13,322,752 字节（约 12.71 MiB），不再宣称旧 M1 的约 5 MB。
+- Windows MSVC 构建配置使用静态 C 运行时，便携包由 `scripts/package.ps1` 生成，含 `data/`、许可证、当前提交源码 ZIP 和 SHA-256。各阶段独立测试包的实际体积和哈希见下文，不再宣称旧 M1 的约 5 MB。
 - Agent 认证遵守 `IdentitiesOnly=yes`：只提交能从已配置 IdentityFile/.pub 读取到的公钥，缺少可读取身份时明确失败；协议测试覆盖不匹配身份不进行认证。每个候选 Agent 的会话绑定与密钥枚举合计最多等待 2 秒，超时或协议流中断后丢弃该连接，再尝试剩余候选；提示区分连接失败、没有可用密钥、身份不匹配、签名失败和服务器拒绝。
 
 ## 会话生命周期与大数据收发
@@ -51,7 +51,7 @@
 ## 验证证据
 
 - `cargo check --workspace --locked` 与 `cargo build --locked` 通过。
-- 工作区测试：存储/导入 11 项、SSH/SFTP/传输协议 32 项、终端 7 项、应用 19 项、编辑器 10 项、Win32 2 项，共 81 项；另有 4 项手动截图、1 项本机大传输与 1 项真实 Linux 检查（默认忽略）。流水线阶段的 63 项回归见 `target/pipeline-final-workspace-tests.log`，鼠标支持补齐后的 68 项见 `target/terminal-input-workspace-tests.log`，网络故障补齐后的 76 项见 `target/network-fault-workspace-tests.log`，Agent 异常处理后的 81 项见 `target/agent-final-workspace-tests.log`。
+- 当前工作区测试：存储/导入 12 项、SSH/SFTP/传输协议 36 项、终端 7 项、应用 22 项、编辑器 21 项、Win32 2 项，共 **100 项通过、11 项默认忽略**，日志 `target/editor-perf-workspace-tests.log`。忽略项为 4 项手动截图、4 项性能测量、1 项本机大传输与 2 项真实 Linux 检查。各阶段历史结果保留在下文；性能入口本轮另行显式运行通过。
 - 新增流水线协议回归：独立延迟和乱序回复下的有界请求数、短读补齐、未知大小和空文件、长度不一致/无效回复拒绝发布、写入失败保留原文档，以及上传/下载取消后临时文件清理与同一 SFTP 通道复用。
 - 新增测试覆盖分屏等待握手时主终端/SFTP继续工作、取消后晚到确认的关闭、单 PTY 重开与连接丢失、重置终端模式、重载期间继续编辑、拖选静止在视口外继续滚动和松开停止。
 - 新增 4 MiB 单次输入完整回显，同时另一 Shell 完成 8 次短输入；复现并修复批量双向写出阻塞，本机回环约 0.13 秒。另用 64 字节容量的模拟套接字验证双方同时写入 8 KiB 时仍能前进，关闭后不遗留读取任务。
@@ -169,11 +169,29 @@
 - 全工作区 **95 项通过、8 项默认忽略**（app22、editor16、ssh36、terminal7、vault12、win322），日志 `target/metadata-workspace-tests.log`。新增四项 SSH 协议回归和逐主机设置迁移/持久化测试；真实 Linux 用例另行显式运行通过。全工作区 Clippy 通过，既有样式建议，`target/metadata-clippy.log`。主机设置中英文离屏截图通过并检查，`target/metadata-visual-tests.log`、`target/preview-host-metadata-zh.png`、`target/preview-host-metadata-en.png`。
 - Release 构建通过（2m37s），日志 `target/metadata-release-build.log`。独立测试版 `target/native-qa-metadata-20261201/shelly.exe`，14,035,456 字节，SHA-256 `666b1103dd8f1ceeb988cf470036ad75b7fa402d61121ba348a0cdcd97bba7a7`，附空 `data/`、源码和许可证；此前测试包保留。
 
+## 大文档批量编辑与视口性能（2026-12-01）
+
+- `shelly-editor::Buffer` 实现 Winc 的 `EditBuffer` 批量接口：达到 `max(256, 文档字符数 / 512)` 处修改时，将单调且互不重叠的事务坐标转换后一次重建 Rope；无法安全转换的重叠/分组操作及稀疏修改仍逐项执行。Winc 的 History、合并规则、保存版本和 64 MiB 撤销记录上限没有改动，vendor 源码未改。重建期间会同时持有原文本字符串、输出字符串和 Rope，降低 CPU 耗时需要额外临时内存；普通输入继续复用 Rope。
+- 超过 4,096 字符的行按 Rope 块边界缓存显示列与 Winc emoji 上下文，最多保留 64 行。打开/重载时在既有后台解码线程预建索引；编辑、撤销、重做、后台全部替换后从首个变化位置失效，保留未变前缀。可见片段起点按 Winc 字素边界对齐，Tab、组合字符与 emoji 的列映射均与原 Winc 实现对照。
+- 远距离语法高亮优先读取已有状态，避免每个可见行重复推进文件开头 512 行；未缓存位置仍采用 128 行有界回看。超长跨行注释/字符串的高亮限制保留，冷索引和大批量撤销仍非恒定耗时。
+- 同一个 Release 测试程序，对 100,000 处替换比较原 Winc Rope 路径与新适配器，字节内容、撤销/重做和保存版本一致。日志 `target/editor-perf-release-final.log`：
+
+| 文档 | 原路径撤销 / 重做 | 新路径撤销 / 重做 |
+| --- | --- | --- |
+| ASCII，10,400,000 字节 | 40.47 / 38.17 ms | 20.91 / 22.24 ms |
+| Unicode，2,500,000 字节 | 33.33 / 32.57 ms | 8.68 / 8.76 ms |
+
+- 同一 Release 模型测量：10 MiB ASCII 长行首次列索引 7.18 ms、重复视口取片与列计算平均 9 µs；8,000,000 字节 Unicode 长行首次 12.77 ms、重复平均 18 µs；200,000 行文档远处 30 行高亮 0.581 ms。完整后台查找/全部替换用例为 search 22 ms、replace 58 ms、最长模型 UI poll 2.82 ms、undo 20 ms、redo 23 ms。这些是单次本机测量，不能用来承诺所有文档的延迟。
+- 真实编辑器组件离屏测量使用业务 Debug / 依赖优化、1080×680、缩放 1.5，包含布局和软件绘制。10 MiB ASCII、8 MB Unicode、200,000 短行的首次绘制分别为 27.42 / 30.63 / 24.45 ms；12 次光标更新绘制中位数为 0.749 / 0.797 / 1.311 ms，最大 1.032 / 0.987 / 1.687 ms。后台解码加预建索引分别为 408.77 / 229.85 / 210.99 ms，未计入绘制。日志 `target/editor-frame-profile.log`，三张 `target/preview-large-editor-*.png` 已检查；离屏结果不替代真实高 DPI/多屏体验。
+- 新增 5 项回归覆盖批量 Unicode 修改与撤销保存版本、重叠事务回退、列索引跨块正确性、失效后前缀保留，以及编辑/换行/撤销/重做后的映射一致性。工作区 **100 项通过、11 项默认忽略**；另显式通过 3 项 Release 模型性能入口和 1 项编辑器离屏入口。app/editor 全目标 Clippy 通过，保留既有建议，日志 `target/editor-perf-clippy.log`；所改 Rust 文件格式检查通过。
+- 复测入口：`cargo test -p shelly-editor --release --locked profile_ -- --ignored --nocapture --test-threads=1`；`cargo test -p shelly-app --locked profile_large_editor_frames -- --ignored --nocapture`。构建/测试时临时禁用增量编译并在完成后恢复环境变量。
+- Release 构建通过（2m34s），日志 `target/editor-perf-release-build.log`。独立测试版 `target/native-qa-editor-perf-20261201/shelly.exe`，14,047,232 字节，SHA-256 `f5a133bddc878cf367c7b3157f99fba800a9db6c208161143db0fabaf33ec0aa`，随包附空 `data/`、对应提交源码和许可证。
+
 ## 下一阶段与未完成验收
 
 1. 继续完成 M2 验收：真实 Agent/Pageant、鼠标中键/Alt 新版真机回归、真实环境网络异常与长时间快捷键压力检查。本机受控断流/无响应测试、真实 Linux 基础与原清单的焦点/主密码交互已通过；鼠标中键/Alt 的输入和协议链路已补齐。
 2. M3 验收：有界流水线已接入；继续在不同带宽/RTT 下测吞吐与终端延迟，以及真实 OpenSSH/Linux 的 sudoers/权限、断线及大目录行为。当前传输只处理普通文件，目录递归上传/下载和覆盖策略尚未提供。
-3. M4 后续：非 Linux 元数据策略、大文本撤销/绘制性能及新版查找交互验收。Linux 可访问 ACL/xattr 保留已接入并实测，查找选项及后台匹配已接入；真实脚本编辑/保存和冲突清单已获用户确认。保存耗时受文件大小与网络 RTT 影响，原路线图中的固定 20ms 不能作为通用保证。
+3. M4 后续：非 Linux 元数据策略、新版查找和大文档真机体验；如有卡顿反馈再测冷索引重建、撤销峰值内存与同步耗时。Linux 可访问 ACL/xattr 保留已实测，查找选项/后台匹配、批量撤销和视口优化已接入；真实脚本编辑/保存和冲突原清单已获用户确认。保存耗时受文件大小与网络 RTT 影响，原路线图中的固定 20ms 不能作为通用保证。
 4. M5 后续验收：窗口/终端搜索的长时间使用和高 DPI 多屏检查、真实会话内存及启动时间测量。功能增多后按实际产物记录体积，不沿用 M1 的 4.53MB 数值。
 
 保持 GPL-3.0-only；第三方来源和许可证见根 `NOTICE` 与 `licenses/`。SFTP 流水线自身未改动 UI 基础；随后 CPUI 按用户要求同步正式 0.1.2，原本的窗口扩展继续保留。

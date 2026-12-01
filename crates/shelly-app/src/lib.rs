@@ -2306,6 +2306,71 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual near-limit editor frame latency including layout and software rendering"]
+    fn profile_large_editor_frames() {
+        install_translations(AppLanguage::ZhCn);
+        for (label, raw, line, col) in [
+            ("ascii", "x".repeat(10 * 1024 * 1024), 0, 8_000_000),
+            ("unicode", "a\t中e\u{301}👩‍💻 ".repeat(400_000), 0, 2_400_000),
+            (
+                "lines",
+                "/* 注释 */ let value = \"你好\";\n".repeat(200_000),
+                199_900,
+                8,
+            ),
+        ] {
+            let remote = shelly_domain::RemoteDocument {
+                path: "/large.rs".into(),
+                resolved_path: "/large.rs".into(),
+                version: shelly_domain::FileVersion {
+                    hash: [0; 32],
+                    size: raw.len() as u64,
+                    mtime: None,
+                    permissions: None,
+                    uid: None,
+                    gid: None,
+                },
+                bytes: raw.as_bytes().to_vec(),
+                metadata: None,
+            };
+            let decode = std::time::Instant::now();
+            let mut doc =
+                EditorDocument::from_download("large".into(), "h".into(), remote).unwrap();
+            let decode_us = decode.elapsed().as_micros();
+            doc.set_cursor(line, col);
+            doc.scroll_line = line;
+            doc.scroll_col = doc.display_column(line, col).saturating_sub(10);
+            let mut app = ShellyApp::new_for_test();
+            app.sessions[0].ide_mode = true;
+            app.workspace.documents = vec![doc];
+            app.workspace.active_doc_id = "large".into();
+            let mut ctx = Context::new(paper_theme(true));
+            let mut target = Offscreen::new(1080., 680., 1.5).unwrap();
+            let start = std::time::Instant::now();
+            ctx.frame(&mut target, &mut app);
+            let cold_us = start.elapsed().as_micros();
+            let mut times = Vec::new();
+            for step in 0..12 {
+                app.workspace.documents[0].set_cursor(line, col + step);
+                let start = std::time::Instant::now();
+                ctx.frame(&mut target, &mut app);
+                times.push(start.elapsed().as_micros());
+            }
+            times.sort();
+            eprintln!(
+                "editor_frame={label} bytes={} decode_index_us={decode_us} first_us={cold_us} warm_median_us={} warm_max_us={}",
+                raw.len(),
+                times[times.len() / 2],
+                times[times.len() - 1]
+            );
+            save_snapshot_png(
+                target.snapshot(),
+                &std::path::PathBuf::from(format!("../../target/preview-large-editor-{label}.png")),
+            );
+        }
+    }
+
+    #[test]
     fn editor_drag_extends_selection_while_pointer_waits_outside_viewport() {
         let mut target = Offscreen::new(1080., 680., 1.).unwrap();
         let mut ctx = Context::new(paper_theme(true));

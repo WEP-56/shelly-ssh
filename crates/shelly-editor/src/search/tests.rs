@@ -278,8 +278,12 @@ fn profile_search_near_edit_limit() {
     d.undo();
     let undo_ms = undo.elapsed().as_millis();
     assert_eq!(d.encode_for_save(), raw);
+    let redo = Instant::now();
+    assert!(d.redo());
+    let redo_ms = redo.elapsed().as_millis();
+    assert_eq!(d.encode_for_save(), raw.replace("needle", "changed"));
     eprintln!(
-        "bytes={} search_ms={search_ms} replace_ms={replace_ms} longest_ui_poll_us={} undo_ms={undo_ms}",
+        "bytes={} search_ms={search_ms} replace_ms={replace_ms} longest_ui_poll_us={} undo_ms={undo_ms} redo_ms={redo_ms}",
         raw.len(),
         longest_poll.as_micros()
     );

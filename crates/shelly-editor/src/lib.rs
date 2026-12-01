@@ -1,5 +1,7 @@
 //! Remote document model backed by Winc's Rope, edit history and syntax engine.
+mod buffer;
 mod codec;
+mod columns;
 mod model;
 mod search;
 pub use codec::Encoding;

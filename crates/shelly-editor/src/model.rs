@@ -30,6 +30,7 @@ pub struct EditorDocument {
     pending_save: Option<u64>,
     history: History,
     syntax: RefCell<winc_syntax::Highlighter>,
+    columns: RefCell<crate::columns::Columns>,
     syntax_language: &'static winc_syntax::Language,
     indent: Indent,
     goal_column: Option<usize>,
@@ -85,6 +86,7 @@ impl EditorDocument {
             pending_save: None,
             history: History::default(),
             syntax: RefCell::new(winc_syntax::Highlighter::new(language)),
+            columns: RefCell::new(crate::columns::Columns::default()),
             syntax_language: language,
             indent,
             goal_column: None,
@@ -111,6 +113,7 @@ impl EditorDocument {
         let mut doc = Self::from_remote(id, &remote.path, host_id, name, &remote.path, &text);
         doc.encoding = encoding;
         doc.remote = Some(remote);
+        doc.columns.borrow_mut().prepare(&doc.text);
         Ok(doc)
     }
     pub fn encode_for_save(&self) -> String {
@@ -168,10 +171,12 @@ impl EditorDocument {
     }
     pub fn visible_line(&self, line: usize, cells: usize) -> (String, usize, usize) {
         let content = self.text.line_content(line);
-        if content.slice().len_chars() <= 16_384 {
+        if content.slice().len_chars() <= 4096 {
             return (content.slice().to_string(), 0, 0);
         }
         let start = self.column_at_cell(line, self.scroll_col.saturating_sub(2));
+        let start = movement::snap_to_grapheme(&self.text, self.text.line_start(line) + start)
+            - self.text.line_start(line);
         let end = (start + cells * 2 + 32).min(content.slice().len_chars());
         (
             content.slice().slice(start..end).to_string(),
@@ -194,15 +199,21 @@ impl EditorDocument {
             .collect()
     }
     pub fn display_column(&self, line: usize, col: usize) -> usize {
-        winc_core::text::col_to_cell(self.text.line_content(line).slice(), col, 4)
+        self.columns.borrow_mut().col_to_cell(
+            self.history.version(),
+            line,
+            self.text.line_content(line).slice(),
+            col,
+        )
     }
     pub fn column_at_cell(&self, line: usize, cell: usize) -> usize {
-        winc_core::text::cell_to_col(
+        self.columns.borrow_mut().cell_to_col(
+            self.history.version(),
+            line,
             self.text
                 .line_content(line.min(self.line_count() - 1))
                 .slice(),
             cell,
-            4,
         )
     }
     fn options(&self) -> edit::EditOptions<'static> {
@@ -242,20 +253,33 @@ impl EditorDocument {
             self.edit_error = Some("编辑后文本超过 20 MiB，未应用此操作".into());
             return;
         }
-        let line = self.text.line_of(transaction.first_offset());
-        transaction.apply(&mut self.text);
+        let first = transaction.first_offset();
+        let line = self.text.line_of(first);
+        let col = first - self.text.line_start(line);
+        transaction.apply(&mut crate::buffer::Buffer(&mut self.text));
         self.selection = transaction.after;
         self.history.push(transaction);
+        self.columns
+            .borrow_mut()
+            .invalidate_from(self.history.version(), line, col);
         self.syntax.borrow_mut().invalidate_from(line);
         self.goal_column = None;
         self.is_modified = self.history.is_dirty();
         self.sync_cursor();
     }
     pub fn undo(&mut self) -> bool {
-        let Some(restored) = self.history.undo(&mut self.text) else {
+        let Some(restored) = self
+            .history
+            .undo(&mut crate::buffer::Buffer(&mut self.text))
+        else {
             return false;
         };
         self.selection = restored.selection;
+        let line = self.text.line_of(restored.first.min(self.text.len_chars()));
+        let col = restored.first.min(self.text.len_chars()) - self.text.line_start(line);
+        self.columns
+            .borrow_mut()
+            .invalidate_from(self.history.version(), line, col);
         self.syntax
             .borrow_mut()
             .invalidate_from(self.text.line_of(restored.first.min(self.text.len_chars())));
@@ -264,10 +288,18 @@ impl EditorDocument {
         true
     }
     pub fn redo(&mut self) -> bool {
-        let Some(restored) = self.history.redo(&mut self.text) else {
+        let Some(restored) = self
+            .history
+            .redo(&mut crate::buffer::Buffer(&mut self.text))
+        else {
             return false;
         };
         self.selection = restored.selection;
+        let line = self.text.line_of(restored.first.min(self.text.len_chars()));
+        let col = restored.first.min(self.text.len_chars()) - self.text.line_start(line);
+        self.columns
+            .borrow_mut()
+            .invalidate_from(self.history.version(), line, col);
         self.syntax
             .borrow_mut()
             .invalidate_from(self.text.line_of(restored.first.min(self.text.len_chars())));
@@ -487,7 +519,8 @@ impl EditorDocument {
     pub fn syntax_spans(&self, line: usize, text: &str) -> Vec<SyntaxSpan> {
         let mut highlighter = self.syntax.borrow_mut();
         let state = highlighter
-            .state_at(&self.text, line, 512)
+            .known_state(line)
+            .or_else(|| highlighter.state_at(&self.text, line, if line <= 512 { 512 } else { 1 }))
             .unwrap_or_else(|| highlighter.state_near(&self.text, line, 128));
         let mut tokens = Vec::new();
         winc_syntax::highlight_text(self.syntax_language, text, state, &mut tokens);
@@ -523,9 +556,15 @@ impl EditorDocument {
         ) {
             let notice = self.search.notice.take();
             if let Some((text, transaction, first_line)) = plan.prepared {
+                let first_col = transaction.first_offset() - self.text.line_start(first_line);
                 self.text = text;
                 self.selection = transaction.after;
                 self.history.push(transaction);
+                self.columns.borrow_mut().invalidate_from(
+                    self.history.version(),
+                    first_line,
+                    first_col,
+                );
                 self.syntax.borrow_mut().invalidate_from(first_line);
                 self.goal_column = None;
                 self.is_modified = self.history.is_dirty();
@@ -729,6 +768,87 @@ mod tests {
         d.insert_text("中");
         d.undo();
         assert_eq!(d.text.len_chars(), 2 * 1024 * 1024);
+    }
+
+    #[test]
+    fn long_line_mapping_stays_correct_after_edits_undo_redo_and_newlines() {
+        let raw = "a中\t👩‍💻 e\u{301}".repeat(3000);
+        let mut d = doc(&raw);
+        let verify = |d: &EditorDocument| {
+            for line in 0..d.line_count() {
+                let content = d.text.line_content(line);
+                for col in [
+                    0,
+                    content.slice().len_chars() / 2,
+                    content.slice().len_chars(),
+                ] {
+                    let expected = winc_core::text::col_to_cell(content.slice(), col, 4);
+                    assert_eq!(d.display_column(line, col), expected);
+                    assert_eq!(
+                        d.column_at_cell(line, expected),
+                        winc_core::text::cell_to_col(content.slice(), expected, 4)
+                    );
+                }
+            }
+        };
+        verify(&d);
+        d.set_cursor(0, 20_001);
+        d.insert_text("\n插入\t");
+        verify(&d);
+        assert!(d.undo());
+        verify(&d);
+        assert_eq!(d.encode_for_save(), raw);
+        assert!(d.redo());
+        verify(&d);
+        d.select_all();
+        d.insert_text("short");
+        verify(&d);
+        assert!(d.undo());
+        verify(&d);
+        assert!(d.undo());
+        verify(&d);
+    }
+
+    #[test]
+    #[ignore = "manual 10 MiB long-line display mapping and distant syntax profile"]
+    fn profile_large_document_viewport() {
+        use std::time::Instant;
+        for (label, raw) in [
+            ("ascii", "x".repeat(10 * 1024 * 1024)),
+            ("unicode", "a\t中e\u{301}👩‍💻 ".repeat(400_000)),
+        ] {
+            let mut d = doc(&raw);
+            let column = d.line_char_len(0) * 4 / 5;
+            let start = Instant::now();
+            d.scroll_col = d.display_column(0, column);
+            let cold = start.elapsed();
+            let start = Instant::now();
+            for _ in 0..5 {
+                let (visible, first, _) = d.visible_line(0, 120);
+                assert!(visible.len() <= 1200);
+                assert!(first <= column);
+                std::hint::black_box(d.display_column(0, column));
+            }
+            let warm = start.elapsed();
+            eprintln!(
+                "viewport={label} bytes={} cold_us={} warm_average_us={}",
+                raw.len(),
+                cold.as_micros(),
+                warm.as_micros() / 5
+            );
+        }
+        let raw = "/* begin */ let value = \"你好\";\n".repeat(200_000);
+        let d = doc(&raw);
+        let start = Instant::now();
+        for line in 199_900..199_930 {
+            let (text, _, _) = d.visible_line(line, 120);
+            std::hint::black_box(d.syntax_spans(line, &text));
+        }
+        eprintln!(
+            "distant_syntax bytes={} frame_us={}",
+            raw.len(),
+            start.elapsed().as_micros()
+        );
     }
 }
 
