@@ -16,6 +16,11 @@ shelly-win32.workspace = true
 cpui.workspace = true
 cpui-render.workspace = true
 cpui-icons.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+zeroize.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 png.workspace = true

@@ -33,6 +33,20 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 thiserror = "2"
+uuid = { version = "1", features = ["v4", "v5"] }
+rusqlite = { version = "0.34", features = ["bundled"] }
+chacha20poly1305 = "0.10"
+argon2 = "0.5"
+zeroize = { version = "1.8", features = ["derive"] }
+ssh2-config = "0.9"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "io-util", "fs", "macros"] }
+tokio-util = { version = "0.7", features = ["rt", "compat"] }
+tokio-socks = "0.5"
+russh = { version = "0.65", default-features = false, features = ["aws-lc-rs", "rsa"] }
+russh-sftp = "3"
+aws-lc-rs = { version = "1.16.2", features = ["prebuilt-nasm"] }
+alacritty_terminal = "0.26"
 
 # Windows 原生系统接口（无边框顶栏 WM_NCHITTEST、Win11 吸附、DWM 防闪烁遮蔽）
 [workspace.dependencies.windows-sys]
@@ -42,6 +56,7 @@ features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_System_Console",
+    "Win32_Security_Cryptography",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
@@ -49,20 +64,8 @@ features = [
 ]
 
 # ============================================================================
-# M2 ~ M4 后端阶段直接启用的依赖（参考 example/winssh-pro 与 docs/02 文档解开即可）：
-# tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "io-util", "fs", "macros"] }
-# tokio-util = { version = "0.7", features = ["rt", "compat"] }
-# tokio-socks = "0.5"
-# russh = { version = "0.65", default-features = false, features = ["aws-lc-rs", "rsa"] }
-# russh-sftp = "3"
-# ssh-key = { version = "0.7.0-rc.11", features = ["encryption"] }
-# ssh2-config = "0.5"
-# aws-lc-rs = { version = "1.16", features = ["prebuilt-nasm"] }
-# alacritty_terminal = "0.25"
-# rusqlite = { version = "0.34", features = ["bundled"] }
-# chacha20poly1305 = "0.10"
-# argon2 = "0.5"
-# zeroize = { version = "1.8", features = ["derive"] }
+# M2 后端依赖统一在上方声明，各 crate 按需继承。
+# 参考项目采用 Alacritty 0.26 系列；使用发布版 API，避免引入其 GPUI 工作区。
 # ============================================================================
 
 # Debug 模式下优化底层渲染与依赖库，保证软件光栅化在开发期依然满帧丝滑，同时保持业务 crate 秒级增量编译

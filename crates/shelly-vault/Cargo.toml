@@ -1,6 +1,6 @@
 [package]
 name = "shelly-vault"
-description = "Shelly 本地持久化与凭据库：M1 提供便携/本地配置读写，M2 升级为 SQLite + DPAPI/ChaCha20-Poly1305。"
+description = "Shelly SQLite 配置、加密凭据、主机信任记录与 OpenSSH 配置导入。"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +11,17 @@ shelly-domain.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+thiserror.workspace = true
+rusqlite.workspace = true
+chacha20poly1305.workspace = true
+argon2.workspace = true
+zeroize.workspace = true
+uuid.workspace = true
+ssh2-config.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

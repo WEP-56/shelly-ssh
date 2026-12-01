@@ -1,6 +1,6 @@
 # 02 — 系统架构与 Workspace 设计规范（Architecture & Workspace Spec）
 
-> 本文档定义 `Shelly` 的 Cargo Workspace 模块划分、单向下沉依赖准则、核心数据结构、SSH 多路复用通道模型，以及 CPUI 渲染线程与 Tokio 异步运行时的通信机制。**照此目录可直接运行 `cargo new` 建仓开工。**
+> 本文档定义 `Shelly` 的 Cargo Workspace 模块划分、单向下沉依赖准则、核心数据结构、SSH 多路复用通道模型，以及 CPUI 渲染线程与 Tokio 异步运行时的通信机制。本文含最初设计模板；实际已实现接口、版本和修正见 [`05-backend-progress.md`](./05-backend-progress.md)，依赖以根 `Cargo.toml` / `Cargo.lock` 为准。
 
 ---
 
@@ -94,12 +94,12 @@ futures = "0.3"
 # SSH / SFTP / Agent / Config 解析
 russh = { version = "0.65", default-features = false, features = ["aws-lc-rs", "rsa"] }
 russh-sftp = "3"
-ssh-key = { version = "0.7.0-rc.11", features = ["encryption"] }
-ssh2-config = "0.5"
+# 密钥类型使用 russh::keys 的同版本导出，避免与 russh 解析出的 ssh-key 冲突。
+ssh2-config = "0.9"
 aws-lc-rs = { version = "1.16", features = ["prebuilt-nasm"] }
 
 # 终端仿真核心
-alacritty_terminal = "0.25"
+alacritty_terminal = "0.26"
 
 # 编辑器文本与轻量语法高亮（可直接提取 Winc 的 winc-core + winc-syntax 或 ropey + DFA）
 ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }

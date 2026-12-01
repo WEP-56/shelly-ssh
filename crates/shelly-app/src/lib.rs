@@ -7,11 +7,20 @@
 //! 4. 基于 `Ui::custom` + `Frame::cell_char` + `Canvas::ime()` 的自绘等宽终端与词法高亮远程编辑器；
 //! 5. 完整离线单元测试覆盖（`Offscreen` 头模式渲染校验）。
 
+mod backend;
 pub mod i18n;
 pub mod theme;
 pub mod ui;
 
+use shelly_terminal::ConnectionState;
 use std::collections::HashMap;
+use std::collections::VecDeque;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+use ui::auth::{AuthPrompt, DIALOG_AUTH};
 
 use cpui::{App, Bitmap, Edges, Frame, Locale, Options, Rect, Shortcut, ToastPosition, Ui, t};
 use shelly_domain::{
@@ -25,9 +34,7 @@ use shelly_win32::{WindowHitTest, WindowInput};
 
 use crate::i18n::install_translations;
 use crate::theme::{obsidian_theme, paper_theme, terminal_palette, to_cpui_appearance};
-use crate::ui::editor_area::{
-    TAG_REMOTE_EDITOR, paint_remote_editor, render_remote_editor_area,
-};
+use crate::ui::editor_area::{TAG_REMOTE_EDITOR, paint_remote_editor, render_remote_editor_area};
 use crate::ui::host_rail::render_host_rail;
 use crate::ui::modals::{
     DIALOG_HOST_EDITOR, DIALOG_PALETTE, DIALOG_PREFERENCES, DIALOG_REMOVE_HOST, HostFormState,
@@ -43,8 +50,8 @@ use crate::ui::titlebar::{TITLEBAR_HEIGHT, TitlebarProps, render_titlebar};
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../icon.png");
 
 /// 启动 Shelly 桌面主窗口。
-pub fn run() -> Result<(), cpui::Error> {
-    let vault = VaultStore::open_default();
+pub fn run() -> anyhow::Result<()> {
+    let vault = VaultStore::open_default()?;
     let snapshot = vault.load();
     let prefs = snapshot.preferences.clone();
 
@@ -69,11 +76,19 @@ pub fn run() -> Result<(), cpui::Error> {
         options = options.icon(bmp);
     }
 
-    let app = ShellyApp::from_snapshot(vault, snapshot, icon);
-    cpui::run(options, app)
+    let app = ShellyApp::from_snapshot(vault, snapshot, icon, false);
+    cpui::run(options, app).map_err(|error| anyhow::anyhow!("{error}"))
 }
 
 pub struct ShellyApp {
+    demo: bool,
+    backend_events: Option<backend::Events>,
+    backend_tx: mpsc::Sender<backend::Envelope>,
+    backend_rx: mpsc::Receiver<backend::Envelope>,
+    controls: HashMap<String, backend::SessionControl>,
+    backend_generation: u64,
+    auth_queue: VecDeque<AuthPrompt>,
+    auth_prompt: Option<AuthPrompt>,
     vault: VaultStore,
     app_icon: Option<Bitmap>,
     win32_input: Option<WindowInput>,
@@ -107,34 +122,32 @@ pub struct ShellyApp {
 impl ShellyApp {
     pub fn new_for_test() -> Self {
         let vault = VaultStore::new_ephemeral();
-        let snapshot = VaultSnapshot::default();
+        let snapshot = VaultSnapshot::demo();
         install_translations(snapshot.preferences.language);
-        Self::from_snapshot(vault, snapshot, None)
+        Self::from_snapshot(vault, snapshot, None, true)
     }
 
     pub fn from_snapshot(
         vault: VaultStore,
         snapshot: VaultSnapshot,
         app_icon: Option<Bitmap>,
+        demo: bool,
     ) -> Self {
         let hosts = snapshot.hosts;
         let snippets = snapshot.snippets;
         let prefs = snapshot.preferences;
 
         let mut sessions = Vec::new();
-        if let Some(first) = hosts.first() {
+        if demo && let Some(first) = hosts.first() {
             sessions.push(SessionTab::new(first, 1));
         }
-        if let Some(fourth) = hosts.get(3) {
+        if demo && let Some(fourth) = hosts.get(3) {
             sessions.push(SessionTab::new(fourth, 2));
         }
-        let active_session_id = sessions
-            .first()
-            .map(|s| s.id.clone())
-            .unwrap_or_default();
+        let active_session_id = sessions.first().map(|s| s.id.clone()).unwrap_or_default();
 
         let mut host_files = HashMap::new();
-        for h in &hosts {
+        for h in hosts.iter().filter(|_| demo) {
             host_files.insert(h.id.clone(), demo_host_files(&h.id));
         }
 
@@ -158,12 +171,18 @@ impl ShellyApp {
                 }
             }
         }
-        let active_doc_id = documents
-            .first()
-            .map(|d| d.id.clone())
-            .unwrap_or_default();
+        let active_doc_id = documents.first().map(|d| d.id.clone()).unwrap_or_default();
 
+        let (backend_tx, backend_rx) = mpsc::channel();
         Self {
+            demo,
+            backend_events: None,
+            backend_tx,
+            backend_rx,
+            controls: HashMap::new(),
+            backend_generation: 0,
+            auth_queue: VecDeque::new(),
+            auth_prompt: None,
             vault,
             app_icon,
             win32_input: None,
@@ -175,7 +194,7 @@ impl ShellyApp {
             active_session_id,
             next_seq: 3,
             host_files,
-            selected_file_id: Some("f-compose".into()),
+            selected_file_id: demo.then(|| "f-compose".into()),
             documents,
             active_doc_id,
             host_filter: String::new(),
@@ -212,8 +231,7 @@ impl ShellyApp {
 
     pub fn active_host(&self) -> Option<&HostProfile> {
         let idx = self.active_session_index()?;
-        let host_id = &self.sessions[idx].host_id;
-        self.hosts.iter().find(|h| &h.id == host_id)
+        Some(&self.sessions[idx].host)
     }
 
     pub fn open_or_focus_host(&mut self, host_id: &str, force_new_tab: bool) {
@@ -230,20 +248,26 @@ impl ShellyApp {
         let sess = SessionTab::new(&host, seq);
         self.active_session_id = sess.id.clone();
         self.sessions.push(sess);
-        self.host_files
-            .entry(host.id.clone())
-            .or_insert_with(|| demo_host_files(&host.id));
+        if self.demo {
+            self.host_files
+                .entry(host.id.clone())
+                .or_insert_with(|| demo_host_files(&host.id));
+        } else {
+            self.connect_session(self.sessions.len() - 1);
+        }
     }
 
     pub fn close_session(&mut self, session_id: &str) {
-        if self.sessions.len() <= 1 {
-            return;
-        }
+        self.controls.remove(session_id);
         if let Some(idx) = self.sessions.iter().position(|s| s.id == session_id) {
             self.sessions.remove(idx);
             if self.active_session_id == session_id {
-                let fallback = idx.saturating_sub(1).min(self.sessions.len() - 1);
-                self.active_session_id = self.sessions[fallback].id.clone();
+                self.active_session_id = self
+                    .sessions
+                    .get(idx.saturating_sub(1))
+                    .or_else(|| self.sessions.first())
+                    .map(|session| session.id.clone())
+                    .unwrap_or_default();
             }
         }
     }
@@ -252,9 +276,181 @@ impl ShellyApp {
         let Some(idx) = self.active_session_index() else {
             return;
         };
-        let host_id = self.sessions[idx].host_id.clone();
-        if let Some(host) = self.hosts.iter().find(|h| h.id == host_id).cloned() {
-            self.sessions[idx].toggle_split(&host);
+        let host = self.sessions[idx].host.clone();
+        self.sessions[idx].toggle_split(&host);
+        if !self.demo
+            && let Some(control) = self.controls.get(&self.sessions[idx].id)
+        {
+            let session = &mut self.sessions[idx];
+            if session.split_mode
+                && let Some(pane) = session.secondary.as_mut()
+            {
+                pane.entries.clear();
+                pane.live = Some(control.terminal(true));
+                pane.connection_state = ConnectionState::Connecting;
+            }
+            control.split(session.split_mode);
+        }
+    }
+
+    fn connect_session(&mut self, idx: usize) {
+        let Some(events) = self.backend_events.clone() else {
+            return;
+        };
+        let session = &mut self.sessions[idx];
+        self.controls.remove(&session.id);
+        self.backend_generation += 1;
+        let host = self
+            .hosts
+            .iter()
+            .find(|host| host.id == session.host_id)
+            .cloned()
+            .unwrap_or_else(|| session.host.clone());
+        session.host = host.clone();
+        let control = backend::SessionControl::start(
+            session.id.clone(),
+            self.backend_generation,
+            host,
+            self.hosts.clone(),
+            self.vault.clone(),
+            events,
+        );
+        session.primary.entries.clear();
+        session.primary.draft.clear();
+        session.primary.live = Some(control.terminal(false));
+        session.primary.connection_state = ConnectionState::Connecting;
+        if session.split_mode
+            && let Some(pane) = session.secondary.as_mut()
+        {
+            pane.entries.clear();
+            pane.live = Some(control.terminal(true));
+            pane.connection_state = ConnectionState::Connecting;
+            control.split(true);
+        }
+        self.controls.insert(session.id.clone(), control);
+    }
+
+    fn poll_backend(&mut self, ui: &mut Ui<'_>) {
+        if self.backend_events.is_none() {
+            self.backend_events = Some(backend::Events {
+                sender: self.backend_tx.clone(),
+                pending: Arc::new(AtomicBool::new(false)),
+                wake: ui.waker(),
+            });
+        }
+        self.backend_events
+            .as_ref()
+            .unwrap()
+            .pending
+            .store(false, Ordering::Release);
+        while let Ok(envelope) = self.backend_rx.try_recv() {
+            if envelope.session_id.is_empty() {
+                match envelope.event {
+                    backend::Event::Imported(report) => {
+                        let count = report.hosts.len();
+                        for mut imported in report.hosts {
+                            if let Some(existing) =
+                                self.hosts.iter_mut().find(|host| host.id == imported.id)
+                            {
+                                imported.credentials = existing.credentials.clone();
+                                *existing = imported;
+                            } else {
+                                self.hosts.push(imported);
+                            }
+                        }
+                        for warning in report.warnings {
+                            ui.toast(warning).danger();
+                        }
+                        self.persist_state();
+                        ui.toast(t!("host-imported", count = count)).success();
+                    }
+                    backend::Event::HostPrepared(host) => {
+                        let host = *host;
+                        let id = host.id.clone();
+                        if let Some(existing) =
+                            self.hosts.iter_mut().find(|existing| existing.id == id)
+                        {
+                            *existing = host;
+                        } else {
+                            self.hosts.push(host);
+                            self.open_or_focus_host(&id, true);
+                        }
+                        self.persist_state();
+                        ui.toast(t!("host-saved")).success();
+                    }
+                    backend::Event::Error(error) => {
+                        ui.toast(error).danger();
+                    }
+                    backend::Event::Notice(message) => {
+                        ui.toast(message).success();
+                    }
+                    backend::Event::Prompt(request) => {
+                        self.auth_queue
+                            .push_back(AuthPrompt::new(String::new(), 0, request))
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if !self
+                .controls
+                .get(&envelope.session_id)
+                .is_some_and(|control| control.generation == envelope.generation)
+            {
+                continue;
+            }
+            let Some(session) = self
+                .sessions
+                .iter_mut()
+                .find(|session| session.id == envelope.session_id)
+            else {
+                continue;
+            };
+            match envelope.event {
+                backend::Event::Prompt(request) => self.auth_queue.push_back(AuthPrompt::new(
+                    envelope.session_id,
+                    envelope.generation,
+                    request,
+                )),
+                backend::Event::State { secondary, state } => {
+                    let pane = if secondary {
+                        session.secondary.as_mut()
+                    } else {
+                        Some(&mut session.primary)
+                    };
+                    if let Some(pane) = pane {
+                        pane.connection_state = state;
+                    }
+                }
+                backend::Event::Latency(ms) => session.host.latency_ms = ms,
+                backend::Event::Error(message) => {
+                    ui.toast(message).danger();
+                }
+                _ => {}
+            }
+        }
+        if self.auth_prompt.as_ref().is_some_and(|prompt| {
+            !prompt.session_id.is_empty()
+                && !self
+                    .controls
+                    .get(&prompt.session_id)
+                    .is_some_and(|control| control.generation == prompt.generation)
+        }) {
+            self.auth_prompt = None;
+            ui.close_dialog(DIALOG_AUTH);
+        }
+        while self.auth_prompt.is_none()
+            && let Some(prompt) = self.auth_queue.pop_front()
+        {
+            if prompt.session_id.is_empty()
+                || self
+                    .controls
+                    .get(&prompt.session_id)
+                    .is_some_and(|control| control.generation == prompt.generation)
+            {
+                self.auth_prompt = Some(prompt);
+                ui.open_dialog(DIALOG_AUTH);
+            }
         }
     }
 
@@ -312,14 +508,8 @@ impl ShellyApp {
         };
         let seq = self.next_id();
         let doc_id = format!("doc-{found_id}-{seq}");
-        let doc = EditorDocument::from_remote(
-            &doc_id,
-            &found_id,
-            &host.id,
-            &found_name,
-            full_path,
-            &raw,
-        );
+        let doc =
+            EditorDocument::from_remote(&doc_id, &found_id, &host.id, &found_name, full_path, &raw);
         self.active_doc_id = doc_id;
         self.documents.push(doc);
     }
@@ -344,12 +534,8 @@ impl ShellyApp {
             .find(|h| h.id == host_id)
             .map_or("remote", |h| h.alias.as_str())
             .to_owned();
-        ui.toast(t!(
-            "toast-saved-file",
-            file = doc_name,
-            host = host_alias
-        ))
-        .success();
+        ui.toast(t!("toast-saved-file", file = doc_name, host = host_alias))
+            .success();
     }
 
     fn run_document_in_terminal(&mut self, ui: &mut Ui<'_>, doc_id: &str) {
@@ -370,8 +556,8 @@ impl ShellyApp {
         let Some(idx) = self.active_session_index() else {
             return;
         };
-        let host_id = self.sessions[idx].host_id.clone();
-        if let Some(host) = self.hosts.iter().find(|h| h.id == host_id).cloned() {
+        let host = self.sessions[idx].host.clone();
+        {
             self.sessions[idx]
                 .active_pane_mut()
                 .run_command(command, &host);
@@ -379,6 +565,10 @@ impl ShellyApp {
     }
 
     fn create_new_remote_file(&mut self, ui: &mut Ui<'_>) {
+        if !self.demo {
+            ui.toast(t!("files-not-ready")).danger();
+            return;
+        }
         let Some(host) = self.active_host().cloned() else {
             return;
         };
@@ -409,10 +599,29 @@ impl ShellyApp {
             .success();
     }
 
-    fn quick_adhoc_connect(&mut self, target: &str) {
-        let (user_part, host_part) = target
-            .split_once('@')
-            .unwrap_or(("root", target));
+    fn quick_adhoc_connect(&mut self, target: &str, ui: &mut Ui<'_>) {
+        if !self.demo {
+            match shelly_vault::ssh_config::parse_target(target) {
+                Ok((username, hostname, port)) => {
+                    let host = HostProfile {
+                        alias: hostname.clone(),
+                        hostname,
+                        port: port.unwrap_or(22),
+                        username: username.unwrap_or_else(|| "root".into()),
+                        auth_method: AuthMethod::SshAgent,
+                        ..HostProfile::default()
+                    };
+                    let id = host.id.clone();
+                    self.hosts.push(host);
+                    self.open_or_focus_host(&id, true);
+                }
+                Err(error) => {
+                    ui.toast(error).danger();
+                }
+            }
+            return;
+        }
+        let (user_part, host_part) = target.split_once('@').unwrap_or(("root", target));
         let (clean_host, port) = match host_part.rsplit_once(':') {
             Some((h, p)) if !h.is_empty() => (h.trim(), p.parse::<u16>().unwrap_or(22)),
             _ => (host_part.trim(), 22),
@@ -442,13 +651,14 @@ impl ShellyApp {
             hostname: clean_host.to_string(),
             port,
             username: clean_user.to_string(),
-            auth_method: AuthMethod::Ed25519Key,
+            auth_method: AuthMethod::PrivateKey,
             key_path: None,
             route: RouteConfig::Direct,
             sftp_sudo: false,
             latency_ms: 19,
             os_label: "Linux x86_64".into(),
             status: HostStatus::Connected,
+            ..HostProfile::default()
         };
         let id = host.id.clone();
         self.hosts.push(host);
@@ -457,6 +667,10 @@ impl ShellyApp {
     }
 
     fn apply_saved_host_form(&mut self, ui: &mut Ui<'_>) {
+        if !self.demo {
+            self.save_real_host(ui);
+            return;
+        }
         let alias = self.host_form.alias.trim().to_string();
         let hostname = self.host_form.hostname.trim().to_string();
         if alias.is_empty() || hostname.is_empty() {
@@ -513,6 +727,7 @@ impl ShellyApp {
                 latency_ms: 22,
                 os_label: "Linux x86_64".into(),
                 status: HostStatus::Online,
+                ..HostProfile::default()
             };
             self.hosts.push(new_host);
             self.open_or_focus_host(&id, true);
@@ -530,10 +745,211 @@ impl ShellyApp {
         ui.set_language(self.prefs.language.tag());
         self.persist_state();
     }
+
+    fn save_real_host(&mut self, ui: &mut Ui<'_>) {
+        let form = &mut self.host_form;
+        let Some(port) = form
+            .port
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port > 0)
+        else {
+            ui.toast(t!("host-invalid-port")).danger();
+            return;
+        };
+        let mut host = form
+            .editing_id
+            .as_ref()
+            .and_then(|id| self.hosts.iter().find(|host| &host.id == id))
+            .cloned()
+            .unwrap_or_default();
+        host.alias = form.alias.trim().into();
+        host.hostname = form.hostname.trim().into();
+        host.port = port;
+        host.username = form.username.trim().into();
+        host.group = form.group.trim().into();
+        host.auth_method = form.auth_method;
+        host.key_path = (!form.key_path.trim().is_empty()).then(|| form.key_path.trim().into());
+        host.options.agent_socket =
+            (!form.agent_socket.trim().is_empty()).then(|| form.agent_socket.trim().into());
+        host.route = match &form.route {
+            RouteConfig::ProxyJump { .. } => {
+                if form.jump_host.is_empty() {
+                    ui.toast(t!("host-jump-required")).danger();
+                    return;
+                }
+                RouteConfig::ProxyJump {
+                    jump_host_id: form.jump_host.clone(),
+                }
+            }
+            RouteConfig::Socks5 {
+                username,
+                password_secret_id,
+                ..
+            } => {
+                let Some(proxy_port) = form.socks_port.parse::<u16>().ok().filter(|port| *port > 0)
+                else {
+                    ui.toast(t!("host-invalid-port")).danger();
+                    return;
+                };
+                RouteConfig::Socks5 {
+                    host: form.socks_host.trim().into(),
+                    port: proxy_port,
+                    username: username.clone(),
+                    password_secret_id: password_secret_id.clone(),
+                }
+            }
+            other => other.clone(),
+        };
+        if host.alias.is_empty() || host.hostname.is_empty() || host.username.is_empty() {
+            ui.toast(t!("host-required-fields")).danger();
+            return;
+        }
+        let mut hosts = self.hosts.clone();
+        hosts.retain(|h| h.id != host.id);
+        hosts.push(host.clone());
+        if let Err(error) = shelly_ssh::connection::connection_chain(&host, &hosts) {
+            ui.toast(error).danger();
+            return;
+        }
+        let password =
+            std::mem::replace(&mut form.password, zeroize::Zeroizing::new(String::new()));
+        let passphrase =
+            std::mem::replace(&mut form.passphrase, zeroize::Zeroizing::new(String::new()));
+        let vault = self.vault.clone();
+        let Some(events) = self.backend_events.clone() else {
+            return;
+        };
+        shelly_ssh::runtime().spawn(async move {
+            let work = async {
+                if (!password.is_empty() || !passphrase.is_empty()) && vault.status().await?.locked {
+                    let notify = events.clone();
+                    let interaction = shelly_ssh::interaction::Interaction::new(move |request| {
+                        notify.send("", 0, backend::Event::Prompt(request))
+                    });
+                    let password = interaction
+                        .secret("Shelly Vault", "解锁凭据库的主密码")
+                        .await?;
+                    vault.unlock(password).await?;
+                }
+                for (secret, kind, target) in [
+                    (
+                        password,
+                        shelly_vault::SecretKind::Password,
+                        &mut host.credentials.password,
+                    ),
+                    (
+                        passphrase,
+                        shelly_vault::SecretKind::Passphrase,
+                        &mut host.credentials.passphrase,
+                    ),
+                ] {
+                    if !secret.is_empty() {
+                        let id = uuid::Uuid::new_v4().to_string();
+                        vault
+                            .put_secret(
+                                id.clone(),
+                                kind,
+                                zeroize::Zeroizing::new(secret.as_bytes().to_vec()),
+                            )
+                            .await?;
+                        *target = Some(id);
+                    }
+                }
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+            match work {
+                Ok(()) => events.send("", 0, backend::Event::HostPrepared(Box::new(host))),
+                Err(error) => events.send("", 0, backend::Event::Error(format!("{error:#}"))),
+            }
+        });
+    }
+
+    fn import_config(&self, path: std::path::PathBuf) {
+        let Some(events) = self.backend_events.clone() else {
+            return;
+        };
+        shelly_ssh::runtime().spawn_blocking(move || {
+            let result = (|| {
+                let home = std::env::var_os("USERPROFILE")
+                    .or_else(|| std::env::var_os("HOME"))
+                    .map(std::path::PathBuf::from)
+                    .ok_or_else(|| anyhow::anyhow!("找不到用户主目录"))?;
+                let username = std::env::var("USERNAME")
+                    .or_else(|_| std::env::var("USER"))
+                    .unwrap_or_else(|_| "root".into());
+                shelly_vault::ssh_config::import_file(&path, &home, &username)
+            })();
+            match result {
+                Ok(report) => events.send("", 0, backend::Event::Imported(report)),
+                Err(error) => events.send("", 0, backend::Event::Error(format!("{error:#}"))),
+            }
+        });
+    }
+
+    fn vault_action(&self, action: u8) {
+        let Some(events) = self.backend_events.clone() else {
+            return;
+        };
+        let vault = self.vault.clone();
+        let notify = events.clone();
+        let interaction = shelly_ssh::interaction::Interaction::new(move |request| {
+            notify.send("", 0, backend::Event::Prompt(request))
+        });
+        let title = t!("vault-title").to_string();
+        let unlock_label = t!("vault-enter-password").to_string();
+        let new_label = t!("vault-new-password").to_string();
+        let confirm_label = t!("vault-confirm-password").to_string();
+        let mismatch = t!("vault-password-mismatch").to_string();
+        let success = t!("vault-updated").to_string();
+        shelly_ssh::runtime().spawn(async move {
+            let result = async {
+                if action == 2 {
+                    return vault.lock().await;
+                }
+                let status = vault.status().await?;
+                if status.locked {
+                    let password = if status.mode == shelly_vault::UnlockMode::Dpapi {
+                        zeroize::Zeroizing::new(String::new())
+                    } else {
+                        interaction.secret(&title, &unlock_label).await?
+                    };
+                    vault.unlock(password).await?;
+                }
+                match action {
+                    0 => {
+                        let password = interaction.secret(&title, &new_label).await?;
+                        let confirm = interaction.secret(&title, &confirm_label).await?;
+                        anyhow::ensure!(
+                            !password.is_empty() && password.as_str() == confirm.as_str(),
+                            "{mismatch}"
+                        );
+                        vault.set_password(password).await?;
+                    }
+                    1 => vault.use_dpapi().await?,
+                    _ => {}
+                }
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+            match result {
+                Ok(()) => events.send("", 0, backend::Event::Notice(success)),
+                Err(error) => events.send("", 0, backend::Event::Error(format!("{error:#}"))),
+            }
+        });
+    }
 }
 
 impl App for ShellyApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.poll_backend(ui);
+        let waker = ui.waker();
+        self.vault.set_waker(move || waker.wake());
+        for error in self.vault.take_errors() {
+            ui.toast(error).danger();
+        }
         // 首次拿到系统窗口句柄时挂载 Win32 无边框 `WM_NCHITTEST` 子类回调
         if self.win32_input.is_none()
             && let Some(window) = ui.winit_window()
@@ -641,11 +1057,8 @@ impl App for ShellyApp {
                             );
                         }
 
-                        let host_snapshot = self
-                            .hosts
-                            .iter()
-                            .find(|h| h.id == active_host_id)
-                            .cloned();
+                        let host_snapshot =
+                            active_idx.map(|index| self.sessions[index].host.clone());
                         let files_snapshot = self
                             .host_files
                             .get(&active_host_id)
@@ -666,34 +1079,28 @@ impl App for ShellyApp {
                             );
 
                             // 第 3 列：上方多标签语法高亮编辑器 + 下方高度可拖拽终端抽屉
-                            ui.column()
-                                .fill()
-                                .gap(8)
-                                .overflow_hidden()
-                                .children(|ui| {
-                                    editor_actions = render_remote_editor_area(
-                                        ui,
-                                        &mut self.documents,
-                                        &self.active_doc_id,
-                                        host_snapshot.as_ref(),
-                                    );
+                            ui.column().fill().gap(8).overflow_hidden().children(|ui| {
+                                editor_actions = render_remote_editor_area(
+                                    ui,
+                                    &mut self.documents,
+                                    &self.active_doc_id,
+                                    host_snapshot.as_ref(),
+                                );
 
-                                    let sess_mut = active_idx
-                                        .and_then(|i| self.sessions.get_mut(i));
-                                    term_actions = render_bottom_terminal_drawer(
-                                        ui,
-                                        &mut self.prefs.bottom_terminal_height,
-                                        &mut self.bottom_term_collapsed,
-                                        sess_mut,
-                                        host_snapshot.as_ref(),
-                                        term_pal,
-                                        self.prefs.terminal_font_size,
-                                    );
-                                });
+                                let sess_mut = active_idx.and_then(|i| self.sessions.get_mut(i));
+                                term_actions = render_bottom_terminal_drawer(
+                                    ui,
+                                    &mut self.prefs.bottom_terminal_height,
+                                    &mut self.bottom_term_collapsed,
+                                    sess_mut,
+                                    host_snapshot.as_ref(),
+                                    term_pal,
+                                    self.prefs.terminal_font_size,
+                                );
+                            });
                         } else {
                             // Classic 视图：全尺寸终端舞台 + 右侧可选浮起 SFTP 文件盒
-                            let sess_mut =
-                                active_idx.and_then(|i| self.sessions.get_mut(i));
+                            let sess_mut = active_idx.and_then(|i| self.sessions.get_mut(i));
                             term_actions = render_terminal_stage(
                                 ui,
                                 sess_mut,
@@ -731,15 +1138,42 @@ impl App for ShellyApp {
             &mut self.prefs_tab,
             remove_alias.as_deref(),
         );
+        if modal_actions.import_ssh_config {
+            let mut dialog = cpui::FileDialog::open_file()
+                .title(t!("host-import-config").to_string())
+                .file_name("config");
+            if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+            {
+                dialog = dialog.directory(std::path::PathBuf::from(home).join(".ssh"));
+            }
+            ui.show_file_dialog("import-ssh-config", dialog);
+        }
+        if let Some(action) = modal_actions.vault_action {
+            ui.close_dialog(DIALOG_PREFERENCES);
+            self.vault_action(action);
+        }
+        if let Some([path]) = ui.file_dialog_result("import-ssh-config") {
+            self.import_config(path.clone());
+        }
+        if let Some(prompt) = self.auth_prompt.as_mut()
+            && ui::auth::render(ui, prompt)
+        {
+            self.auth_prompt = None;
+        }
 
         // 若有任何弹窗开启，暂停顶栏 HTCAPTION，以便点击顶部遮罩正常关闭弹窗
         let any_dialog_open = ui.is_dialog_open(DIALOG_PALETTE)
             || ui.is_dialog_open(DIALOG_HOST_EDITOR)
             || ui.is_dialog_open(DIALOG_PREFERENCES)
-            || ui.is_dialog_open(DIALOG_REMOVE_HOST);
+            || ui.is_dialog_open(DIALOG_REMOVE_HOST)
+            || ui.is_dialog_open(DIALOG_AUTH);
         if let Some(win_input) = &self.win32_input {
             win_input.update(WindowHitTest {
-                caption_height: if any_dialog_open { 0.0 } else { TITLEBAR_HEIGHT },
+                caption_height: if any_dialog_open {
+                    0.0
+                } else {
+                    TITLEBAR_HEIGHT
+                },
                 resize_border: 5.0,
                 control_gap: 4.0,
                 client: self.hit_rects.clone(),
@@ -764,6 +1198,11 @@ impl App for ShellyApp {
         }
         if title_actions.toggle_split || term_actions.toggle_split || modal_actions.toggle_split {
             self.toggle_split_active();
+        }
+        if term_actions.reconnect
+            && let Some(index) = self.active_session_index()
+        {
+            self.connect_session(index);
         }
         if title_actions.toggle_sftp || modal_actions.toggle_sftp {
             if ide_mode {
@@ -831,17 +1270,29 @@ impl App for ShellyApp {
         if !ui.dropped_files().is_empty()
             && let Some(host) = self.active_host()
         {
-            ui.toast(t!("files-uploaded", host = host.alias.clone()))
-                .success();
+            if self.demo {
+                ui.toast(t!("files-uploaded", host = host.alias.clone()))
+                    .success();
+            } else {
+                ui.toast(t!("files-not-ready")).danger();
+            }
         }
         if sftp_actions.upload_file
             && let Some(host) = self.active_host()
         {
-            ui.toast(t!("files-uploaded", host = host.alias.clone()))
-                .success();
+            if self.demo {
+                ui.toast(t!("files-uploaded", host = host.alias.clone()))
+                    .success();
+            } else {
+                ui.toast(t!("files-not-ready")).danger();
+            }
         }
         if let Some(file_name) = sftp_actions.download_file {
-            ui.toast(t!("files-downloaded", file = file_name)).success();
+            if self.demo {
+                ui.toast(t!("files-downloaded", file = file_name)).success();
+            } else {
+                ui.toast(t!("files-not-ready")).danger();
+            }
         }
         if sftp_actions.new_file {
             self.create_new_remote_file(ui);
@@ -898,7 +1349,7 @@ impl App for ShellyApp {
             self.open_or_focus_host(&host_id, false);
         }
         if let Some(target) = modal_actions.quick_adhoc {
-            self.quick_adhoc_connect(&target);
+            self.quick_adhoc_connect(&target, ui);
         }
         if modal_actions.save_host_form {
             self.apply_saved_host_form(ui);
@@ -922,7 +1373,8 @@ impl App for ShellyApp {
             TAG_TERM_PRIMARY => {
                 if let Some(idx) = self.active_session_index() {
                     let sess = &self.sessions[idx];
-                    if let Some(host) = self.hosts.iter().find(|h| h.id == sess.host_id) {
+                    {
+                        let host = &sess.host;
                         let active = !sess.split_mode || sess.active_pane == PaneSlot::Primary;
                         paint_terminal_pane(
                             frame,
@@ -940,10 +1392,7 @@ impl App for ShellyApp {
             TAG_TERM_SECONDARY => {
                 if let Some(idx) = self.active_session_index() {
                     let sess = &self.sessions[idx];
-                    if let (Some(sec), Some(host)) = (
-                        sess.secondary.as_ref(),
-                        self.hosts.iter().find(|h| h.id == sess.host_id),
-                    ) {
+                    if let (Some(sec), Some(host)) = (sess.secondary.as_ref(), Some(&sess.host)) {
                         let active = sess.active_pane == PaneSlot::Secondary;
                         paint_terminal_pane(
                             frame,
@@ -965,8 +1414,7 @@ impl App for ShellyApp {
                     .find(|d| d.id == self.active_doc_id)
                     .or_else(|| self.documents.first())
                 {
-                    let is_dark =
-                        self.prefs.appearance == shelly_domain::AppearanceMode::Obsidian;
+                    let is_dark = self.prefs.appearance == shelly_domain::AppearanceMode::Obsidian;
                     let theme = if is_dark {
                         obsidian_theme(self.prefs.compact)
                     } else {
@@ -988,7 +1436,11 @@ impl App for ShellyApp {
     }
 }
 
-fn update_file_content_in_tree(nodes: &mut [RemoteFile], target_id: &str, new_content: String) -> bool {
+fn update_file_content_in_tree(
+    nodes: &mut [RemoteFile],
+    target_id: &str,
+    new_content: String,
+) -> bool {
     for node in nodes {
         if node.id == target_id {
             node.content = Some(new_content);
@@ -1009,6 +1461,120 @@ mod tests {
     use shelly_domain::AppearanceMode;
 
     use super::*;
+
+    #[test]
+    fn live_terminal_renders_real_grid_and_last_session_can_close() {
+        use shelly_terminal::{
+            engine::{GridSize, SharedTerminal},
+            live::LiveTerminal,
+        };
+        let mut target = Offscreen::new(1080.0, 680.0, 1.0).unwrap();
+        let mut ctx = Context::new(paper_theme(true));
+        let mut app = ShellyApp::new_for_test();
+        let engine = SharedTerminal::new(GridSize::new(80, 24));
+        engine.feed("\x1b[38;2;126;211;154mSSH connected\x1b[0m\r\nUTF-8: 你好，世界\r\n\x1b[44m ANSI background \x1b[0m\r\n$ ".as_bytes());
+        app.sessions[0].primary.live = Some(LiveTerminal::new(engine, |_| true));
+        for _ in 0..3 {
+            ctx.frame(&mut target, &mut app);
+        }
+        assert!(
+            app.sessions[0]
+                .primary
+                .live
+                .as_ref()
+                .unwrap()
+                .snapshot
+                .cells
+                .iter()
+                .any(|cell| cell.cell.c == '你')
+        );
+        app.sessions[0].ide_mode = true;
+        for _ in 0..2 {
+            ctx.frame(&mut target, &mut app);
+        }
+        let ids: Vec<_> = app
+            .sessions
+            .iter()
+            .map(|session| session.id.clone())
+            .collect();
+        for id in ids {
+            app.close_session(&id);
+        }
+        assert!(app.sessions.is_empty());
+        assert!(app.active_session_id.is_empty());
+        ctx.frame(&mut target, &mut app);
+    }
+
+    #[test]
+    fn production_startup_uses_saved_hosts_without_fabricated_sessions_or_files() {
+        let app = ShellyApp::from_snapshot(
+            VaultStore::new_ephemeral(),
+            VaultSnapshot::demo(),
+            None,
+            false,
+        );
+        assert!(!app.hosts.is_empty());
+        assert!(app.sessions.is_empty());
+        assert!(app.host_files.is_empty());
+        assert!(app.documents.is_empty());
+        assert!(app.selected_file_id.is_none());
+    }
+
+    #[test]
+    fn focused_live_canvas_sends_text_and_ctrl_c_but_auth_dialog_captures_input() {
+        use shelly_terminal::{engine::{SharedTerminal,GridSize},live::{LiveTerminal,TerminalRequest}};
+        use std::sync::Mutex;
+        let input=Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let sent=input.clone();
+        let mut target=Offscreen::new(1080.0,680.0,1.0).unwrap();
+        let mut ctx=Context::new(paper_theme(true));
+        let mut app=ShellyApp::new_for_test();
+        app.sessions[0].primary.live=Some(LiveTerminal::new(SharedTerminal::new(GridSize::new(80,24)),move|request|{
+            if let TerminalRequest::Input(bytes)=request{sent.lock().unwrap().push(bytes);}true
+        }));
+        ctx.frame(&mut target,&mut app);
+        ctx.frame(&mut target,&mut app);
+        ctx.input.pointer=Some((350.,120.));ctx.input.pressed=true;ctx.input.down=true;
+        ctx.frame(&mut target,&mut app);
+        ctx.input.released=true;ctx.input.down=false;
+        ctx.frame(&mut target,&mut app);
+        ctx.input.text="hello你好".into();
+        ctx.frame(&mut target,&mut app);
+        ctx.input.shortcuts.push(Shortcut::command('c'));
+        ctx.frame(&mut target,&mut app);
+        assert!(input.lock().unwrap().iter().any(|bytes|bytes=="hello你好".as_bytes()));
+        assert!(input.lock().unwrap().iter().any(|bytes|bytes==b"\x03"));
+        let before=input.lock().unwrap().len();
+        let (reply,_rx)=tokio::sync::oneshot::channel();
+        app.auth_queue.push_back(AuthPrompt::new(String::new(),0,shelly_ssh::interaction::UserPrompt::Secret{host_alias:"test".into(),label:"Test password".into(),reply}));
+        ctx.frame(&mut target,&mut app);
+        ctx.input.text="should-only-reach-dialog".into();
+        ctx.input.shortcuts.push(Shortcut::command('c'));
+        ctx.frame(&mut target,&mut app);
+        assert_eq!(input.lock().unwrap().len(),before);
+    }
+
+    #[test]
+    #[ignore = "manual live terminal visual QA"]
+    fn render_live_terminal_qa() {
+        use shelly_terminal::{
+            engine::{GridSize, SharedTerminal},
+            live::LiveTerminal,
+        };
+        let mut target = Offscreen::new(1080.0, 680.0, 1.0).unwrap();
+        let mut ctx = Context::new(paper_theme(true));
+        let mut app = ShellyApp::new_for_test();
+        let engine = SharedTerminal::new(GridSize::new(90, 26));
+        engine.feed("\x1b[38;2;126;211;154mSSH connected\x1b[0m\r\nUTF-8: 你好，世界\r\n\x1b[44m ANSI background \x1b[0m\r\n\x1b[1mBold\x1b[0m · \x1b[3mItalic\x1b[0m · \x1b[4mUnderline\x1b[0m\r\n$ ".as_bytes());
+        app.sessions[0].primary.live = Some(LiveTerminal::new(engine, |_| true));
+        for _ in 0..3 {
+            ctx.frame(&mut target, &mut app);
+        }
+        save_snapshot_png(
+            target.snapshot(),
+            std::path::Path::new("../../target/preview-live-terminal.png"),
+        );
+    }
 
     #[test]
     fn offscreen_classic_and_remote_ide_morph_renders_cleanly() {
@@ -1060,7 +1626,10 @@ mod tests {
 
     #[test]
     fn translations_have_zero_issues() {
-        assert_eq!(crate::i18n::build_translations().check(), Vec::<String>::new());
+        assert_eq!(
+            crate::i18n::build_translations().check(),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -1077,28 +1646,32 @@ mod tests {
             let mut ctx = Context::new(paper_theme(true));
             let mut app = ShellyApp::from_snapshot(
                 VaultStore::new_ephemeral(),
-                VaultSnapshot::default(),
+                VaultSnapshot::demo(),
                 icon.clone(),
+                true,
             );
             ctx.frame(&mut target, &mut app);
             ctx.frame(&mut target, &mut app);
-            save_snapshot_png(target.snapshot(), &out_dir.join("preview-classic-paper.png"));
+            save_snapshot_png(
+                target.snapshot(),
+                &out_dir.join("preview-classic-paper.png"),
+            );
         }
 
         // 2. Classic Shell (Obsidian Dark)
         {
             let mut target = Offscreen::new(920.0, 580.0, 1.5).expect("offscreen");
             let mut ctx = Context::new(obsidian_theme(true));
-            let mut snap = VaultSnapshot::default();
+            let mut snap = VaultSnapshot::demo();
             snap.preferences.appearance = AppearanceMode::Obsidian;
-            let mut app = ShellyApp::from_snapshot(
-                VaultStore::new_ephemeral(),
-                snap,
-                icon.clone(),
+            let mut app =
+                ShellyApp::from_snapshot(VaultStore::new_ephemeral(), snap, icon.clone(), true);
+            ctx.frame(&mut target, &mut app);
+            ctx.frame(&mut target, &mut app);
+            save_snapshot_png(
+                target.snapshot(),
+                &out_dir.join("preview-classic-obsidian.png"),
             );
-            ctx.frame(&mut target, &mut app);
-            ctx.frame(&mut target, &mut app);
-            save_snapshot_png(target.snapshot(), &out_dir.join("preview-classic-obsidian.png"));
         }
 
         // 3. Remote IDE Mode (Paper + Ink Terminal)
@@ -1107,8 +1680,9 @@ mod tests {
             let mut ctx = Context::new(paper_theme(true));
             let mut app = ShellyApp::from_snapshot(
                 VaultStore::new_ephemeral(),
-                VaultSnapshot::default(),
+                VaultSnapshot::demo(),
                 icon,
+                true,
             );
             app.sessions[0].ide_mode = true;
             app.active_doc_id = "doc-f-deploy".into();

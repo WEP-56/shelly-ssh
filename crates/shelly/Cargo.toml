@@ -11,6 +11,7 @@ default-run = "shelly"
 shelly-app.workspace = true
 shelly-win32.workspace = true
 cpui.workspace = true
+anyhow.workspace = true
 
 [build-dependencies]
 png.workspace = true

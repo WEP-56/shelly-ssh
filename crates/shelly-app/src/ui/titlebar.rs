@@ -108,7 +108,7 @@ pub fn render_titlebar(
 
                 // 3. 会话胶囊标签条 (SessionTabStrip)
                 if !props.sessions.is_empty() {
-                    let can_close = props.sessions.len() > 1;
+                    let can_close = true;
                     let (_, strip_resp) = ui
                         .row()
                         .h(28)
@@ -137,9 +137,8 @@ pub fn render_titlebar(
                                         .rounded(theme.radius_sm)
                                         .items_center();
                                     if active {
-                                        tab_style = tab_style
-                                            .bg(theme.surface)
-                                            .shadow(4, 1, theme.shadow);
+                                        tab_style =
+                                            tab_style.bg(theme.surface).shadow(4, 1, theme.shadow);
                                     }
                                     let (close_clicked, tab_resp) = ui
                                         .container(tab_style)
@@ -153,7 +152,11 @@ pub fn render_titlebar(
                                         .children_with_response(|ui| {
                                             // 状态圆点
                                             ui.canvas(6, 6).paint(move |p| {
-                                                p.rounded(Rect::new(0.0, 0.0, 6.0, 6.0), 3.0, dot_color);
+                                                p.rounded(
+                                                    Rect::new(0.0, 0.0, 6.0, 6.0),
+                                                    3.0,
+                                                    dot_color,
+                                                );
                                             });
                                             let label = ui.text(&sess.title).text_sm().truncate();
                                             if active {
@@ -163,28 +166,26 @@ pub fn render_titlebar(
                                             }
                                             let mut closed = false;
                                             if can_close {
-                                                let close_btn = ui
-                                                    .canvas(14, 14)
-                                                    .paint(|p| {
-                                                        let hovered = p.response().hovered();
-                                                        if hovered {
-                                                            p.rounded(
-                                                                Rect::new(0.0, 0.0, 14.0, 14.0),
-                                                                3.0,
-                                                                p.theme().muted,
-                                                            );
-                                                        }
-                                                        let alpha = if hovered {
-                                                            1.0
-                                                        } else if active {
-                                                            0.65
-                                                        } else {
-                                                            0.35
-                                                        };
-                                                        let c = p.theme().muted_foreground.alpha(alpha);
-                                                        p.line((4.0, 4.0), (10.0, 10.0), 1.3, c);
-                                                        p.line((10.0, 4.0), (4.0, 10.0), 1.3, c);
-                                                    });
+                                                let close_btn = ui.canvas(14, 14).paint(|p| {
+                                                    let hovered = p.response().hovered();
+                                                    if hovered {
+                                                        p.rounded(
+                                                            Rect::new(0.0, 0.0, 14.0, 14.0),
+                                                            3.0,
+                                                            p.theme().muted,
+                                                        );
+                                                    }
+                                                    let alpha = if hovered {
+                                                        1.0
+                                                    } else if active {
+                                                        0.65
+                                                    } else {
+                                                        0.35
+                                                    };
+                                                    let c = p.theme().muted_foreground.alpha(alpha);
+                                                    p.line((4.0, 4.0), (10.0, 10.0), 1.3, c);
+                                                    p.line((10.0, 4.0), (4.0, 10.0), 1.3, c);
+                                                });
                                                 if close_btn.clicked() {
                                                     closed = true;
                                                 }

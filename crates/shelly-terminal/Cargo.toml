@@ -8,3 +8,4 @@ license.workspace = true
 
 [dependencies]
 shelly-domain.workspace = true
+alacritty_terminal.workspace = true

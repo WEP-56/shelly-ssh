@@ -22,6 +22,7 @@ pub const TAG_TERM_SECONDARY: u32 = 102;
 
 #[derive(Debug, Default)]
 pub struct TerminalActions {
+    pub reconnect: bool,
     pub open_quick_connect: bool,
     pub toggle_split: bool,
     pub copy_text: Option<String>,
@@ -41,54 +42,54 @@ pub fn render_terminal_stage(
         return actions;
     };
 
-    ui.row().fill().gap(8).children(|ui| {
-        let split_mode = session.split_mode && session.secondary.is_some();
-        let active_slot = session.active_pane;
+    let session_key = session.id.clone();
+    ui.key(&session_key, |ui| {
+        ui.row().fill().gap(8).children(|ui| {
+            let split_mode = session.split_mode && session.secondary.is_some();
+            let active_slot = session.active_pane;
 
-        let mut focus_slot = None;
-        ui.key("pane-primary", |ui| {
-            let is_active = !split_mode || active_slot == PaneSlot::Primary;
-            if render_terminal_box(
-                ui,
-                TAG_TERM_PRIMARY,
-                &mut session.primary,
-                host,
-                palette,
-                font_size,
-                is_active,
-                split_mode,
-                &mut actions,
-            ) {
-                focus_slot = Some(PaneSlot::Primary);
-            }
-        });
-
-        if split_mode
-            && let Some(sec) = &mut session.secondary
-        {
-            ui.key("pane-secondary", |ui| {
-                let is_active = active_slot == PaneSlot::Secondary;
+            let mut focus_slot = None;
+            ui.key("pane-primary", |ui| {
+                let is_active = !split_mode || active_slot == PaneSlot::Primary;
                 if render_terminal_box(
                     ui,
-                    TAG_TERM_SECONDARY,
-                    sec,
+                    TAG_TERM_PRIMARY,
+                    &mut session.primary,
                     host,
                     palette,
                     font_size,
                     is_active,
-                    true,
+                    split_mode,
                     &mut actions,
                 ) {
-                    focus_slot = Some(PaneSlot::Secondary);
+                    focus_slot = Some(PaneSlot::Primary);
                 }
             });
-        }
 
-        if let Some(slot) = focus_slot {
-            session.active_pane = slot;
-        }
+            if split_mode && let Some(sec) = &mut session.secondary {
+                ui.key("pane-secondary", |ui| {
+                    let is_active = active_slot == PaneSlot::Secondary;
+                    if render_terminal_box(
+                        ui,
+                        TAG_TERM_SECONDARY,
+                        sec,
+                        host,
+                        palette,
+                        font_size,
+                        is_active,
+                        true,
+                        &mut actions,
+                    ) {
+                        focus_slot = Some(PaneSlot::Secondary);
+                    }
+                });
+            }
+
+            if let Some(slot) = focus_slot {
+                session.active_pane = slot;
+            }
+        });
     });
-
     actions
 }
 
@@ -103,7 +104,11 @@ pub fn render_bottom_terminal_drawer(
     font_size: u32,
 ) -> TerminalActions {
     let mut actions = TerminalActions::default();
-    let effective_h = if *collapsed { 28.0 } else { (*height).clamp(110.0, 420.0) };
+    let effective_h = if *collapsed {
+        28.0
+    } else {
+        (*height).clamp(110.0, 420.0)
+    };
     let split_on = session.as_ref().is_some_and(|s| s.split_mode);
     let mut clear_clicked = false;
 
@@ -135,13 +140,10 @@ pub fn render_bottom_terminal_drawer(
                             .font_medium()
                             .text_color(palette.fg);
                         if let Some(h) = host {
-                            ui.text(format!(
-                                "{}@{} ({}ms)",
-                                h.username, h.alias, h.latency_ms
-                            ))
-                            .text_sm()
-                            .mono()
-                            .text_color(palette.muted);
+                            ui.text(format!("{}@{} ({}ms)", h.username, h.alias, h.latency_ms))
+                                .text_sm()
+                                .mono()
+                                .text_color(palette.muted);
                         }
                     });
 
@@ -165,8 +167,7 @@ pub fn render_bottom_terminal_drawer(
                             actions.toggle_split = true;
                         }
 
-                        let clear_btn =
-                            mini_term_icon_btn(ui, IconName::Eraser, palette, false);
+                        let clear_btn = mini_term_icon_btn(ui, IconName::Eraser, palette, false);
                         ui.tooltip(&clear_btn, t!("terminal-clear"));
                         if clear_btn.clicked() {
                             clear_clicked = true;
@@ -224,9 +225,7 @@ pub fn render_bottom_terminal_drawer(
                     });
                 });
 
-            if clear_clicked
-                && let Some(s) = session.as_deref_mut()
-            {
+            if clear_clicked && let Some(s) = session.as_deref_mut() {
                 s.active_pane_mut().clear();
             }
 
@@ -269,6 +268,7 @@ pub fn render_bottom_terminal_drawer(
                     if sub.copy_text.is_some() {
                         actions.copy_text = sub.copy_text;
                     }
+                    actions.reconnect |= sub.reconnect;
                 });
             }
         });
@@ -295,11 +295,7 @@ fn mini_term_icon_btn(
     resp
 }
 
-fn render_empty_terminal(
-    ui: &mut Ui<'_>,
-    palette: TerminalPalette,
-    actions: &mut TerminalActions,
-) {
+fn render_empty_terminal(ui: &mut Ui<'_>, palette: TerminalPalette, actions: &mut TerminalActions) {
     ui.column()
         .fill()
         .rounded_lg()
@@ -345,6 +341,11 @@ fn render_terminal_box(
     split_mode: bool,
     actions: &mut TerminalActions,
 ) -> bool {
+    if pane.live.is_some() {
+        return super::live_terminal::render(
+            ui, custom_tag, pane, palette, font_size, is_active, actions,
+        );
+    }
     let mut clicked_focus = false;
     let opacity = if split_mode && !is_active { 0.86 } else { 1.0 };
 
@@ -390,9 +391,8 @@ fn render_terminal_box(
                         let (_, h) = p.size();
                         let max_rows = ((h - 24.0) / line_h).floor().max(1.0) as usize;
                         let visible_row = line_count.min(max_rows.saturating_sub(1));
-                        let caret_x = 14.0
-                            + p.measure(font, &prompt_str)
-                            + p.measure(font, &draft_snapshot);
+                        let caret_x =
+                            14.0 + p.measure(font, &prompt_str) + p.measure(font, &draft_snapshot);
                         let caret_y = 12.0 + visible_row as f32 * line_h;
                         if !ime.preedit().is_empty() {
                             p.text(font, (caret_x, caret_y), ime.preedit(), palette.prompt);
@@ -503,11 +503,7 @@ fn render_terminal_box(
                             .items_center()
                             .children(|ui| {
                                 ui.canvas(5, 5).paint(move |p| {
-                                    p.rounded(
-                                        Rect::new(0.0, 0.0, 5.0, 5.0),
-                                        2.5,
-                                        palette.success,
-                                    );
+                                    p.rounded(Rect::new(0.0, 0.0, 5.0, 5.0), 2.5, palette.success);
                                 });
                                 ui.text(format!("{}ms", host.latency_ms))
                                     .text_sm()
@@ -542,9 +538,7 @@ fn render_terminal_box(
                             .hover(|s| s.opacity(0.88))
                             .items_center()
                             .children_with_response(|ui| {
-                                ui.icon(IconName::Refresh)
-                                    .size(11)
-                                    .text_color(palette.fg);
+                                ui.icon(IconName::Refresh).size(11).text_color(palette.fg);
                                 ui.text(t!("terminal-reconnect"))
                                     .text_sm()
                                     .text_color(palette.fg);
@@ -570,6 +564,18 @@ pub fn paint_terminal_pane(
     cursor_style: CursorStyle,
     is_active: bool,
 ) {
+    if let Some(live) = &pane.live {
+        super::live_terminal::paint(
+            frame,
+            rect,
+            &live.snapshot,
+            palette,
+            font_size,
+            cursor_style,
+            is_active,
+        );
+        return;
+    }
     let fs = font_size as f32;
     let font = Font::mono(fs);
     let metrics = frame.metrics(font);

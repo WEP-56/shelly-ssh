@@ -1,16 +1,14 @@
-//! 本地配置与主机档案存储层。
-//!
-//! - 便携模式优先：若 `shelly.exe` 同级目录存在 `data/` 文件夹，数据读写均落在 `./data/`；
-//! - 常规模式：落在 `%APPDATA%\Shelly\`（macOS/Linux 落在 `~/.config/shelly/`）。
-//! - M2 阶段在此 crate 内直接替换为 `rusqlite (bundled)` + Windows DPAPI / `chacha20poly1305` 即可，
-//!   上层 `shelly-app` 调用接口保持不变。
+//! SQLite 配置与加密 Vault。磁盘和密钥派生工作只在专用线程执行。
 
-use std::fs;
-use std::path::PathBuf;
+mod crypto;
+mod database;
+pub mod ssh_config;
+mod worker;
 
-use shelly_domain::{
-    HostProfile, SnippetItem, UserPreferences, initial_hosts, initial_snippets,
-};
+pub use worker::VaultStore;
+pub use zeroize::Zeroizing;
+
+use shelly_domain::{HostProfile, SnippetItem, UserPreferences, initial_hosts, initial_snippets};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct VaultSnapshot {
@@ -22,80 +20,56 @@ pub struct VaultSnapshot {
 impl Default for VaultSnapshot {
     fn default() -> Self {
         Self {
-            hosts: initial_hosts(),
+            hosts: Vec::new(),
             snippets: initial_snippets(),
             preferences: UserPreferences::default(),
         }
     }
 }
 
-pub struct VaultStore {
-    data_dir: PathBuf,
-    ephemeral: bool,
-}
-
-impl VaultStore {
-    pub fn open_default() -> Self {
-        let data_dir = resolve_data_dir();
-        let _ = fs::create_dir_all(&data_dir);
+impl VaultSnapshot {
+    /// 仅供原型和离屏测试使用，生产环境从实际存储加载。
+    pub fn demo() -> Self {
         Self {
-            data_dir,
-            ephemeral: false,
+            hosts: initial_hosts(),
+            ..Self::default()
         }
-    }
-
-    /// 供离线单元测试使用的纯内存模式，不读写磁盘文件。
-    pub fn new_ephemeral() -> Self {
-        Self {
-            data_dir: PathBuf::new(),
-            ephemeral: true,
-        }
-    }
-
-    pub fn data_dir(&self) -> &PathBuf {
-        &self.data_dir
-    }
-
-    fn state_path(&self) -> PathBuf {
-        self.data_dir.join("shelly-state.json")
-    }
-
-    pub fn load(&self) -> VaultSnapshot {
-        if self.ephemeral {
-            return VaultSnapshot::default();
-        }
-        let path = self.state_path();
-        match fs::read_to_string(&path) {
-            Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-            Err(_) => VaultSnapshot::default(),
-        }
-    }
-
-    pub fn save(&self, snapshot: &VaultSnapshot) -> anyhow::Result<()> {
-        if self.ephemeral {
-            return Ok(());
-        }
-        let _ = fs::create_dir_all(&self.data_dir);
-        let json = serde_json::to_string_pretty(snapshot)?;
-        fs::write(self.state_path(), json)?;
-        Ok(())
     }
 }
 
-fn resolve_data_dir() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        let portable = exe_dir.join("data");
-        if portable.is_dir() {
-            return portable;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnlockMode {
+    Dpapi,
+    Password,
+    Uninitialized,
+    Ephemeral,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VaultStatus {
+    pub mode: UnlockMode,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretKind {
+    Password,
+    PrivateKey,
+    Passphrase,
+    ProxyPassword,
+}
+
+impl SecretKind {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::PrivateKey => "private_key",
+            Self::Passphrase => "passphrase",
+            Self::ProxyPassword => "proxy_password",
         }
     }
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        return PathBuf::from(appdata).join("Shelly");
-    }
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        return PathBuf::from(home).join(".config").join("shelly");
-    }
-    PathBuf::from("data")
 }
+
+#[cfg(test)]
+#[path = "tests/database.rs"]
+mod database_tests;

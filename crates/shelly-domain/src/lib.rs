@@ -2,12 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
+mod connection;
+pub use connection::{ConnectionOptions, CredentialRefs, HostKey, HostKeyStatus, HostSource};
+
 /// SSH 认证方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthMethod {
     #[default]
-    Ed25519Key,
+    #[serde(alias = "ed25519_key")]
+    PrivateKey,
     SshAgent,
     Password,
 }
@@ -21,9 +25,16 @@ pub enum RouteConfig {
     ProxyJump {
         jump_host_id: String,
     },
+    ProxyJumpChain {
+        jump_host_ids: Vec<String>,
+    },
     Socks5 {
         host: String,
         port: u16,
+        #[serde(default)]
+        username: Option<String>,
+        #[serde(default)]
+        password_secret_id: Option<String>,
     },
 }
 
@@ -50,12 +61,41 @@ pub struct HostProfile {
     #[serde(default)]
     pub key_path: Option<String>,
     #[serde(default)]
+    pub credentials: CredentialRefs,
+    #[serde(default)]
+    pub options: ConnectionOptions,
+    #[serde(default)]
+    pub source: HostSource,
+    #[serde(default)]
     pub route: RouteConfig,
     #[serde(default)]
     pub sftp_sudo: bool,
     pub latency_ms: u32,
     pub os_label: String,
     pub status: HostStatus,
+}
+
+impl Default for HostProfile {
+    fn default() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            alias: String::new(),
+            group: "General".into(),
+            hostname: String::new(),
+            port: 22,
+            username: String::new(),
+            auth_method: AuthMethod::default(),
+            key_path: None,
+            credentials: CredentialRefs::default(),
+            options: ConnectionOptions::default(),
+            source: HostSource::default(),
+            route: RouteConfig::Direct,
+            sftp_sudo: false,
+            latency_ms: 0,
+            os_label: String::new(),
+            status: HostStatus::Idle,
+        }
+    }
 }
 
 /// 快捷命令片段。
@@ -229,13 +269,14 @@ pub fn initial_hosts() -> Vec<HostProfile> {
             hostname: "10.24.8.14".into(),
             port: 22,
             username: "deploy".into(),
-            auth_method: AuthMethod::Ed25519Key,
+            auth_method: AuthMethod::PrivateKey,
             key_path: Some("~/.ssh/id_ed25519".into()),
             route: RouteConfig::Direct,
             sftp_sudo: false,
             latency_ms: 18,
             os_label: "Debian 12.6".into(),
             status: HostStatus::Connected,
+            ..HostProfile::default()
         },
         HostProfile {
             id: "h-edge".into(),
@@ -244,13 +285,14 @@ pub fn initial_hosts() -> Vec<HostProfile> {
             hostname: "10.24.8.32".into(),
             port: 22,
             username: "root".into(),
-            auth_method: AuthMethod::Ed25519Key,
+            auth_method: AuthMethod::PrivateKey,
             key_path: Some("~/.ssh/id_ed25519".into()),
             route: RouteConfig::Direct,
             sftp_sudo: false,
             latency_ms: 24,
             os_label: "Ubuntu 24.04".into(),
             status: HostStatus::Online,
+            ..HostProfile::default()
         },
         HostProfile {
             id: "h-db".into(),
@@ -268,6 +310,7 @@ pub fn initial_hosts() -> Vec<HostProfile> {
             latency_ms: 31,
             os_label: "Debian 12.6".into(),
             status: HostStatus::Online,
+            ..HostProfile::default()
         },
         HostProfile {
             id: "h-mac".into(),
@@ -276,13 +319,14 @@ pub fn initial_hosts() -> Vec<HostProfile> {
             hostname: "192.168.1.40".into(),
             port: 22,
             username: "yuki".into(),
-            auth_method: AuthMethod::Ed25519Key,
+            auth_method: AuthMethod::PrivateKey,
             key_path: Some("~/.ssh/id_ed25519".into()),
             route: RouteConfig::Direct,
             sftp_sudo: false,
             latency_ms: 4,
             os_label: "macOS 15.2".into(),
             status: HostStatus::Online,
+            ..HostProfile::default()
         },
         HostProfile {
             id: "h-eu".into(),
@@ -298,6 +342,7 @@ pub fn initial_hosts() -> Vec<HostProfile> {
             latency_ms: 112,
             os_label: "Alpine 3.20".into(),
             status: HostStatus::Idle,
+            ..HostProfile::default()
         },
     ]
 }

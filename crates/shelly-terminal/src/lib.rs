@@ -6,6 +6,10 @@
 
 use shelly_domain::{HostProfile, demo_host_files};
 
+pub mod engine;
+pub mod keys;
+pub mod live;
+
 /// 分屏窗格槽位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PaneSlot {
@@ -41,6 +45,7 @@ pub struct TerminalEntry {
 /// 单个终端窗格实例（Classic 模式与 Remote IDE 底部终端共用同一实例，切换布局不断连）。
 #[derive(Debug, Clone)]
 pub struct TerminalPane {
+    pub live: Option<live::LiveTerminal>,
     pub id: String,
     pub cwd: String,
     pub connection_state: ConnectionState,
@@ -111,6 +116,7 @@ impl TerminalPane {
         };
 
         Self {
+            live: None,
             id: format!("pane-{}-{}", host.id, if is_split { 2 } else { 1 }),
             cwd,
             connection_state: ConnectionState::Connected,
@@ -189,6 +195,10 @@ impl TerminalPane {
     }
 
     pub fn clear(&mut self) {
+        if let Some(live) = &self.live {
+            live.engine.clear();
+            return;
+        }
         self.entries.clear();
         self.scroll_offset = 0;
         self.bump();
@@ -212,10 +222,7 @@ impl TerminalPane {
         self.entries.push(TerminalEntry {
             kind: EntryKind::Dim,
             prompt: None,
-            text: format!(
-                "Reconnected to {} ({}ms)",
-                host.hostname, host.latency_ms
-            ),
+            text: format!("Reconnected to {} ({}ms)", host.hostname, host.latency_ms),
         });
         self.scroll_offset = 0;
         self.bump();
@@ -228,6 +235,13 @@ impl TerminalPane {
     }
 
     pub fn run_command(&mut self, raw_command: &str, host: &HostProfile) {
+        if let Some(live) = &self.live {
+            if self.connection_state == ConnectionState::Connected {
+                let command = format!("{}\r", raw_command.trim_end_matches(['\r', '\n']));
+                live.input(command.into_bytes());
+            }
+            return;
+        }
         if self.connection_state != ConnectionState::Connected {
             return;
         }
@@ -272,7 +286,11 @@ impl TerminalPane {
                 self.connection_state = ConnectionState::Disconnected;
             }
             "help" => {
-                push(&mut self.entries, EntryKind::Dim, "Available demo commands (M1):");
+                push(
+                    &mut self.entries,
+                    EntryKind::Dim,
+                    "Available demo commands (M1):",
+                );
                 push(
                     &mut self.entries,
                     EntryKind::Output,
@@ -512,6 +530,7 @@ impl TerminalPane {
 /// 单个主机标签页会话（承载主/副终端分屏、当前是否处于 Remote IDE 模式及已打开的远程文档）。
 #[derive(Debug, Clone)]
 pub struct SessionTab {
+    pub host: HostProfile,
     pub id: String,
     pub host_id: String,
     pub title: String,
@@ -526,6 +545,7 @@ pub struct SessionTab {
 impl SessionTab {
     pub fn new(host: &HostProfile, seq: u64) -> Self {
         Self {
+            host: host.clone(),
             id: format!("sess-{}-{seq}", host.id),
             host_id: host.id.clone(),
             title: host.alias.clone(),

@@ -8,7 +8,9 @@ of that license.
 Winc-derived Windows integration
 
 Portions of crates/shelly-win32/src/lib.rs are adapted from
-crates/winc-app/src/windows/touch.rs in DEEIX-AI/Winc. The local reference
+crates/winc-app/src/windows/touch.rs in DEEIX-AI/Winc. The icon resource
+encoder in crates/shelly/build.rs also adapts Winc's build_icon.rs.
+The local reference
 checkout used for this import is commit
 54717e6cc8f8dda670865df9bc976c5506d1efdb.
 Shelly adapts the window hit-test state and window subclass integration
@@ -30,3 +32,14 @@ Vendored CPUI and assets
 vendor/cpui is licensed under Apache-2.0. Its original LICENSE, NOTICE,
 TRADEMARKS.md and individual font licenses are retained in that directory.
 Shelly's local framework adaptations are described in vendor/cpui/PATCHES.md.
+
+WinSSH Pro reference implementation
+
+The SSH connection/channel bridge and xterm input mapping were implemented
+with reference to lantongxue/winssh-pro, local checkout
+dcdb410501cc0f952ab5b2f7a1745075d5dbf197:
+crates/winssh-ssh/src/{connection.rs,bridge.rs,client.rs} and
+crates/winssh-terminal/src/{emulator.rs,keys.rs}.
+Source: https://github.com/lantongxue/winssh-pro
+The upstream Apache-2.0 license is preserved in
+licenses/WinSSH-Pro-Apache-2.0.txt.

@@ -4,11 +4,12 @@
 //! 3. `PreferencesDialog` (`Ctrl+,`)：窗口外观、终端表面与字号光标、全局快捷键速查
 //! 4. `RemoveHostAlert`：移除主机二次确认框
 
-use cpui::{IconName, Key, Shortcut, Ui, t};
+use cpui::{FileDialog, IconName, Key, Shortcut, Ui, t};
 use shelly_domain::{
     AppLanguage, AppearanceMode, AuthMethod, CursorStyle, HostProfile, TerminalTone,
     UserPreferences,
 };
+use zeroize::Zeroizing;
 
 pub const DIALOG_PALETTE: &str = "shelly-command-palette";
 pub const DIALOG_HOST_EDITOR: &str = "shelly-host-editor";
@@ -16,7 +17,7 @@ pub const DIALOG_PREFERENCES: &str = "shelly-preferences";
 pub const DIALOG_REMOVE_HOST: &str = "shelly-remove-host";
 
 /// 新建 / 编辑主机表单状态。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HostFormState {
     pub editing_id: Option<String>,
     pub alias: String,
@@ -25,6 +26,14 @@ pub struct HostFormState {
     pub port: String,
     pub username: String,
     pub auth_method: AuthMethod,
+    pub key_path: String,
+    pub password: Zeroizing<String>,
+    pub passphrase: Zeroizing<String>,
+    pub route: shelly_domain::RouteConfig,
+    pub jump_host: String,
+    pub socks_host: String,
+    pub socks_port: String,
+    pub agent_socket: String,
 }
 
 impl Default for HostFormState {
@@ -42,7 +51,15 @@ impl HostFormState {
             hostname: String::new(),
             port: "22".into(),
             username: "deploy".into(),
-            auth_method: AuthMethod::Ed25519Key,
+            auth_method: AuthMethod::PrivateKey,
+            key_path: String::new(),
+            password: Zeroizing::new(String::new()),
+            passphrase: Zeroizing::new(String::new()),
+            route: shelly_domain::RouteConfig::Direct,
+            jump_host: String::new(),
+            socks_host: String::new(),
+            socks_port: "1080".into(),
+            agent_socket: String::new(),
         }
     }
 
@@ -55,6 +72,23 @@ impl HostFormState {
             port: host.port.to_string(),
             username: host.username.clone(),
             auth_method: host.auth_method,
+            key_path: host.key_path.clone().unwrap_or_default(),
+            password: Zeroizing::new(String::new()),
+            passphrase: Zeroizing::new(String::new()),
+            route: host.route.clone(),
+            jump_host: match &host.route {
+                shelly_domain::RouteConfig::ProxyJump { jump_host_id } => jump_host_id.clone(),
+                _ => String::new(),
+            },
+            socks_host: match &host.route {
+                shelly_domain::RouteConfig::Socks5 { host, .. } => host.clone(),
+                _ => String::new(),
+            },
+            socks_port: match &host.route {
+                shelly_domain::RouteConfig::Socks5 { port, .. } => port.to_string(),
+                _ => "1080".into(),
+            },
+            agent_socket: host.options.agent_socket.clone().unwrap_or_default(),
         }
     }
 }
@@ -69,6 +103,7 @@ pub enum PrefsTab {
 
 #[derive(Debug, Default)]
 pub struct ModalActions {
+    pub vault_action: Option<u8>,
     pub connect_host: Option<String>,
     pub quick_adhoc: Option<String>,
     pub open_new_host: bool,
@@ -79,6 +114,7 @@ pub struct ModalActions {
     pub toggle_ide_mode: bool,
     pub open_preferences: bool,
     pub prefs_changed: bool,
+    pub import_ssh_config: bool,
 }
 
 enum PaletteChoice {
@@ -89,6 +125,7 @@ enum PaletteChoice {
     Sftp,
     IdeMode,
     Prefs,
+    Import,
 }
 
 /// 渲染全部窗口模态对话框并汇总用户操作。
@@ -152,6 +189,13 @@ pub fn render_modals(
         }
 
         let cmd_rows = [
+            (
+                "act-import",
+                t!("host-import-config").to_string(),
+                "SSH".into(),
+                IconName::Folder,
+                PaletteChoice::Import,
+            ),
             (
                 "act-new",
                 t!("palette-new-host").to_string(),
@@ -230,9 +274,7 @@ pub fn render_modals(
                         .items_center()
                         .children_with_response(|ui| {
                             ui.row().gap(8).items_center().children(|ui| {
-                                ui.icon(*icon)
-                                    .size(13.5)
-                                    .text_color(theme.muted_foreground);
+                                ui.icon(*icon).size(13.5).text_color(theme.muted_foreground);
                                 ui.text(label).font_medium().truncate();
                             });
                             ui.text(hint).text_sm().mono().muted();
@@ -259,6 +301,7 @@ pub fn render_modals(
                 PaletteChoice::Sftp => actions.toggle_sftp = true,
                 PaletteChoice::IdeMode => actions.toggle_ide_mode = true,
                 PaletteChoice::Prefs => actions.open_preferences = true,
+                PaletteChoice::Import => actions.import_ssh_config = true,
             }
         }
     });
@@ -309,7 +352,7 @@ pub fn render_modals(
             });
 
             let auth_options = [
-                (AuthMethod::Ed25519Key, t!("host-auth-key").to_string()),
+                (AuthMethod::PrivateKey, t!("host-auth-key").to_string()),
                 (AuthMethod::SshAgent, t!("host-auth-agent").to_string()),
                 (AuthMethod::Password, t!("host-auth-password").to_string()),
             ];
@@ -326,10 +369,94 @@ pub fn render_modals(
                 });
             });
 
-            let can_save =
-                !host_form.alias.trim().is_empty() && !host_form.hostname.trim().is_empty();
+            match host_form.auth_method {
+                AuthMethod::PrivateKey => {
+                    ui.field(t!("host-key-path")).children(|ui| {
+                        ui.row().w_fill().gap(6).children(|ui| {
+                            ui.text_input(&mut host_form.key_path)
+                                .placeholder("~/.ssh/id_ed25519");
+                            if ui.button(t!("host-browse-key")).small().clicked() {
+                                ui.show_file_dialog("ssh-private-key", FileDialog::open_file());
+                            }
+                        });
+                    });
+                    if let Some([path]) = ui.file_dialog_result("ssh-private-key") {
+                        host_form.key_path = path.to_string_lossy().into_owned();
+                    }
+                    ui.field(t!("host-key-passphrase")).children(|ui| {
+                        ui.text_input(&mut host_form.passphrase)
+                            .password()
+                            .placeholder(t!("host-secret-optional"));
+                    });
+                }
+                AuthMethod::Password => {
+                    ui.field(t!("host-password")).children(|ui| {
+                        ui.text_input(&mut host_form.password)
+                            .password()
+                            .placeholder(t!("host-secret-optional"));
+                    });
+                }
+                AuthMethod::SshAgent => {
+                    ui.field(t!("host-agent-socket")).children(|ui| {
+                        ui.text_input(&mut host_form.agent_socket)
+                            .placeholder(t!("host-agent-auto"));
+                    });
+                }
+            }
+            let mut route_kind = match &host_form.route {
+                shelly_domain::RouteConfig::Direct => 0,
+                shelly_domain::RouteConfig::ProxyJump { .. } => 1,
+                shelly_domain::RouteConfig::Socks5 { .. } => 2,
+                shelly_domain::RouteConfig::ProxyJumpChain { .. } => 3,
+            };
+            ui.field(t!("host-route")).children(|ui| {
+                let options = [
+                    (0, t!("host-route-direct").to_string()),
+                    (1, "ProxyJump".into()),
+                    (2, "SOCKS5".into()),
+                    (3, t!("host-route-imported").to_string()),
+                ];
+                if ui.select(&mut route_kind, &options).changed() {
+                    host_form.route = match route_kind {
+                        1 => shelly_domain::RouteConfig::ProxyJump {
+                            jump_host_id: host_form.jump_host.clone(),
+                        },
+                        2 => shelly_domain::RouteConfig::Socks5 {
+                            host: host_form.socks_host.clone(),
+                            port: 1080,
+                            username: None,
+                            password_secret_id: None,
+                        },
+                        _ => shelly_domain::RouteConfig::Direct,
+                    };
+                }
+            });
+            if route_kind == 1 {
+                let options: Vec<_> = hosts
+                    .iter()
+                    .filter(|host| Some(&host.id) != host_form.editing_id.as_ref())
+                    .map(|host| (host.id.clone(), host.alias.clone()))
+                    .collect();
+                ui.select(&mut host_form.jump_host, &options).w_fill();
+            } else if route_kind == 2 {
+                ui.row().w_fill().gap(8).children(|ui| {
+                    ui.text_input(&mut host_form.socks_host)
+                        .placeholder("127.0.0.1");
+                    ui.text_input(&mut host_form.socks_port).placeholder("1080");
+                });
+            }
+            let valid_port = host_form
+                .port
+                .trim()
+                .parse::<u16>()
+                .is_ok_and(|port| port > 0);
+            let can_save = !host_form.alias.trim().is_empty()
+                && !host_form.hostname.trim().is_empty()
+                && valid_port;
             ui.row().w_fill().justify_end().gap(8).pt(4).children(|ui| {
                 if ui.button(t!("common-cancel")).clicked() {
+                    host_form.password = Zeroizing::new(String::new());
+                    host_form.passphrase = Zeroizing::new(String::new());
                     ui.close_dialog(DIALOG_HOST_EDITOR);
                 }
                 let save_label = if host_form.editing_id.is_some() {
@@ -364,6 +491,24 @@ pub fn render_modals(
             match *prefs_tab {
                 PrefsTab::Window => {
                     ui.column().w_fill().gap(12).children(|ui| {
+                        if ui.button(t!("host-import-config")).clicked() {
+                            actions.import_ssh_config = true;
+                        }
+                        ui.text(t!("vault-title")).font_semibold();
+                        ui.row().gap(6).children(|ui| {
+                            if ui.button(t!("vault-master-password")).small().clicked() {
+                                actions.vault_action = Some(0);
+                            }
+                            if ui.button(t!("vault-use-dpapi")).small().clicked() {
+                                actions.vault_action = Some(1);
+                            }
+                            if ui.button(t!("vault-lock")).small().clicked() {
+                                actions.vault_action = Some(2);
+                            }
+                            if ui.button(t!("vault-unlock")).small().clicked() {
+                                actions.vault_action = Some(3);
+                            }
+                        });
                         // 外观主题：Paper / Obsidian
                         setting_row(
                             ui,

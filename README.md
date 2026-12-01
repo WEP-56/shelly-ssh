@@ -11,7 +11,7 @@
 - `main`：当前 Rust + CPUI 原生版本，代码来自 `Shelly-Project`。
 - [`old`](https://github.com/WEP-56/shelly-ssh/tree/old)：迁移前的 Tauri 版本，保留原有代码、提交历史及许可证。
 
-当前原生版本已完成 M1 界面与交互基座，终端和远程文件使用演示数据；真实 SSH / SFTP、加密 Vault 和远程编辑后端按 M2–M4 路线图接入。
+当前原生版本已开始 M2 后端接入：SQLite 加密凭据库、SSH Config 导入、真实 SSH 连接及 Alacritty 终端已接入界面。新安装从空主机列表开始；可以新建主机，或在偏好设置/命令面板导入 SSH Config。SFTP 与远程编辑写回尚未接入。已验证范围及后续工作见 [`docs/05-backend-progress.md`](./docs/05-backend-progress.md)。
 
 ## 项目定位与设计哲学
 
