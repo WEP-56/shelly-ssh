@@ -1,0 +1,13 @@
+# Sass（缩进语法）：没有花括号与分号，声明的值与 `@` 规则的前导部分到行尾为止；顶层与声明块
+# 相同。`=名字` 定义混入，`+名字` 引用混入。
+language sass
+name Sass
+extends scss
+extensions sass
+
+mode code replace base block
+  /^[ \t]*[=+]/                                text push prelude
+
+mode value fallthrough eol-pop
+
+mode prelude fallthrough eol-pop base value

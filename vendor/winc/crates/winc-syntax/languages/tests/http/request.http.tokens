@@ -1,0 +1,12 @@
+  1 | # comment
+    | ^^^^^^^^^ comment
+  2 | GET https://example.com/api?id={{id}}
+    | ^^^ keyword
+    |                                ^^^^^^ string
+  3 | Authorization: Bearer {{token}}
+    | ^^^^^^^^^^^^^ property
+    |                       ^^^^^^^^^ string
+  4 | 
+  5 | {"name": "winc"}
+    |  ^^^^^^ property
+    |          ^^^^^^ string

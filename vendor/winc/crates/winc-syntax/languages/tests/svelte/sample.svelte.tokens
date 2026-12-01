@@ -1,0 +1,23 @@
+  1 | <script>
+    |  ^^^^^^ tag
+  2 |   let count = 0;
+    |   ^^^ keyword
+    |               ^ number
+  3 | </script>
+    |   ^^^^^^ tag
+  4 | <button on:click={() => count += {a: 1}.a} class="x">{count}</button>
+    |  ^^^^^^ tag
+    |         ^^^^^^^^ attribute
+    |                                            ^^^^^ attribute
+    |                                                  ^^^ string
+    |                                                               ^^^^^^ tag
+  5 | {#if count > 1}<p>hi</p>{/if}
+    |                 ^ tag
+    |                       ^ tag
+  6 | <style>
+    |  ^^^^^ tag
+  7 |   button { color: red; }
+    |   ^^^^^^ tag
+    |            ^^^^^ property
+  8 | </style>
+    |   ^^^^^ tag

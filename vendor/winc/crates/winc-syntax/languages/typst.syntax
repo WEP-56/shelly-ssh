@@ -1,0 +1,95 @@
+# Typst：标记、代码与公式三种模式互相嵌套。
+#
+# `#` 之后是代码表达式；代码中的 `[…]` 是内容（标记），`{…}` 是代码块，`$…$` 是公式。
+language typst
+name Typst
+extensions typ
+comment line //
+comment block /* */
+indent-after "{(["
+
+keywords keyword
+  let set show if else for while in import include return break continue context as not and or
+keywords builtin
+  true false none auto
+
+role word after let set -> variable
+
+# 正文（标记）。
+mode markup
+  @typst-markup
+
+fragment typst-markup
+  /\/\/.*/                                     comment
+  /\/\*/                                       comment push block-comment
+  /^[ \t]*=+(?:[ \t].*)?$/                     heading lead-space
+  /\\(?:u\{[0-9a-fA-F]+\}|[^ \t])?/            escape
+  /```/                                        string push raw-block
+  /`[^`]*`/                                    string
+  /\$/                                         string push math
+  /#/                                          keyword push expression
+  /<[A-Za-z0-9_.:-]+>/                         variable     # 标签
+  /@[A-Za-z0-9_.:-]*[A-Za-z0-9_]/              variable     # 引用
+  /https?:\/\/[^\s\])]+/                       link
+  /\*[^*]*\*/                                  strong
+  /_[^_]*_/                                    emphasis
+  /[A-Za-z0-9]+(?:[ \t]+[A-Za-z0-9]+)*/        text
+  /[ \t]+/                                     skip
+  /[^\x00-\x7f]+/                              text
+  /[,.;:?!'(){}\-+&%^|~]+/                      text
+
+# `#` 之后的一个表达式：名字、字段、调用的参数与内容；其他字符结束表达式。
+mode expression fallthrough eol-pop
+  /(?:let|set|show|import|include|if|for|while|context|return|break|continue)\b/   keyword switch line-code
+  /[A-Za-z_][A-Za-z0-9_-]*/                    word
+  /\.[A-Za-z_][A-Za-z0-9_-]*/                  text
+  /\(/                                         text push arguments
+  /\[/                                         text push content
+  /\{/                                         text push block
+
+# `#let`、`#set`、`#if` 等语句：到行尾为止，其中的括号可以跨行。
+mode line-code eol-pop
+  @typst-code
+
+mode block base line-code
+  /\}/                                         text pop
+
+mode arguments base line-code
+  /\)/                                         text pop
+
+mode content base markup
+  /\[/                                         text open
+  /\]/                                         text close
+
+fragment typst-code
+  @spaces
+  /\/\/.*/                                     comment
+  /\/\*/                                       comment push block-comment
+  /"/                                          string push string
+  /\$/                                         string push math
+  /\{/                                         text push block
+  /\(/                                         text push arguments
+  /\[/                                         text push content
+  /[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?(?:pt|mm|cm|in|em|fr|deg|rad|%)/   number
+  /[0-9]*\.[0-9]+(?:e[+-]?[0-9]+)?/            number
+  /0x[0-9a-fA-F]+|[0-9]+/                      number
+  /\.[A-Za-z_][A-Za-z0-9_-]*/                  text        # 字段，拼写与关键字相同时也是字段
+  /[A-Za-z_][A-Za-z0-9_-]*/                    word
+
+mode string kind string eol-pop
+  /[^"\\]+/                                    string
+  /\\(?:u\{[0-9a-fA-F]+\}|.)/                  escape
+  /"/                                          string pop
+
+mode math kind string
+  /\$/                                         string pop
+  /\\./                                        string
+  /[^$\\]+/                                    string
+
+mode raw-block kind string
+  /```/                                        string pop
+  /[^`]+/                                      string
+
+mode block-comment kind comment
+  /\/\*/                                       comment push block-comment
+  @c-block-comment

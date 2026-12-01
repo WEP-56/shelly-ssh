@@ -1,6 +1,6 @@
 [package]
 name = "shelly-editor"
-description = "Shelly 轻量无 Agent 远程代码编辑器模型与零依赖词法高亮器（M4 可直接无缝替换为 example/Winc 的 winc-core + winc-syntax）。"
+description = "Shelly 远程文档模型、编码保留与 Winc 文本/语法适配。"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +11,7 @@ shelly-domain.workspace = true
 anyhow.workspace = true
 encoding_rs.workspace = true
 chardetng.workspace = true
+winc-core.workspace = true
+winc-syntax.workspace = true
+ropey.workspace = true
+unicode-segmentation.workspace = true

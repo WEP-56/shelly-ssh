@@ -1,0 +1,32 @@
+  1 | import Foundation
+    | ^^^^^^ keyword
+    |        ^^^^^^^^^^ type
+  2 | #if DEBUG
+    | ^^^ decorator
+  3 | let level = 1
+    | ^^^ keyword
+    |             ^ number
+  4 | #endif
+    | ^^^^^^ decorator
+  5 | struct Point { var x: Double }
+    | ^^^^^^ keyword
+    |        ^^^^^ type
+    |                ^^^ keyword
+    |                       ^^^^^^ builtin
+  6 | let s = "value \(Point(x: 1.0).x)"
+    | ^^^ keyword
+    |         ^^^^^^^^^ string
+    |                  ^^^^^ type
+    |                           ^^^ number
+    |                                 ^^ string
+  7 | let raw = #"no \(interpolation)"#
+    | ^^^ keyword
+    |           ^^^^^^^^^^^^^^^^^^^^^^^ string
+  8 | @MainActor func run() { if #available(iOS 16, *) { print(s) } }
+    | ^^^^^^^^^^ decorator
+    |            ^^^^ keyword
+    |                 ^^^ function
+    |                         ^^ keyword
+    |                             ^^^^^^^^^ function
+    |                                           ^^ number
+    |                                                    ^^^^^ function

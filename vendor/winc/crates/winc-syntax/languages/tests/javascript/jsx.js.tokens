@@ -1,0 +1,37 @@
+  1 | const el = <div className="a" onClick={() => go(1)}>Hello {name}, it's "fine" &amp; <b>x</b></div>;
+    | ^^^^^ keyword
+    |             ^^^ tag
+    |                 ^^^^^^^^^ attribute
+    |                           ^^^ string
+    |                               ^^^^^^^ attribute
+    |                                              ^^ function
+    |                                                 ^ number
+    |                                                                               ^^^^^ escape
+    |                                                                                      ^ tag
+    |                                                                                           ^ tag
+    |                                                                                               ^^^ tag
+  2 | const frag = <>
+    | ^^^^^ keyword
+  3 |   text
+  4 | </>;
+  5 | if (Math.abs(a - b) < error) /re/.test(s);
+    | ^^ keyword
+    |     ^^^^ type
+    |          ^^^ function
+    |                              ^^^^ string
+    |                                   ^^^^ function
+  6 | let q = a < b && c > d, n = 1 << x;
+    | ^^^ keyword
+    |                             ^ number
+  7 | el.innerHTML = `
+    |                ^ string
+  8 |   ${title ? `<div class="t">
+    | ^^^^ string
+    |             ^^^^^^^^^^^^^^^^ string
+  9 |     ${icon ? render(icon) : ""}</div>` : ""}
+    | ^^^^^^ string
+    |              ^^^^^^ function
+    |                             ^^^^^^^^^^ string
+    |                                          ^^^ string
+ 10 | `;
+    | ^ string

@@ -1,0 +1,16 @@
+  1 | .a
+    | ^^ attribute
+  2 |   color: red
+    |   ^^^^^ property
+  3 |   &:hover
+    |   ^ keyword
+    |    ^^^^^^ builtin
+  4 |     margin: 0 auto
+    |     ^^^^^^ property
+    |             ^ number
+  5 | =m($x)
+    |  ^ function
+    |    ^^ variable
+  6 |   +m(1px)
+    |    ^ function
+    |      ^^^ number

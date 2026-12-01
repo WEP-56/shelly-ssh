@@ -1,0 +1,37 @@
+  1 | #!/usr/bin/perl
+    | ^^^^^^^^^^^^^^^ comment
+  2 | use strict;
+    | ^^^ keyword
+  3 | my $name = "world";
+    | ^^ keyword
+    |    ^^^^^ variable
+    |            ^^^^^^^ string
+  4 | my @list = (1, 2);
+    | ^^ keyword
+    |             ^ number
+    |                ^ number
+  5 | print "Hello, $name $list[0]\n" if $name =~ /w(or)ld/;
+    | ^^^^^ builtin
+    |       ^^^^^^^^ string
+    |               ^^^^^ variable
+    |                    ^ string
+    |                     ^^^^^ variable
+    |                          ^^^ string
+    |                             ^^ escape
+    |                               ^ string
+    |                                 ^^ keyword
+    |                                    ^^^^^ variable
+    |                                             ^^^^^^^^^ string
+  6 | print <<'END';
+    | ^^^^^ builtin
+    |       ^^^^^^^ keyword
+  7 | literal $text
+    | ^^^^^^^^^^^^^ string
+  8 | END
+    | ^^^ keyword
+  9 | =pod
+    | ^^^^ comment
+ 10 | Documentation
+    | ^^^^^^^^^^^^^ comment
+ 11 | =cut
+    | ^^^^ comment

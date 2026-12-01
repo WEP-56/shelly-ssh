@@ -1,0 +1,5 @@
+# 微信小程序的 WXS：语法是 JavaScript 的子集，沿用 JavaScript 的规则，不按解释器识别。
+language wxs
+name WXS
+extends javascript
+extensions wxs

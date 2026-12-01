@@ -1,0 +1,31 @@
+  1 | package demo;
+    | ^^^^^^^ keyword
+  2 | /** Javadoc. */
+    | ^^^^^^^^^^^^^^^ comment
+  3 | @SuppressWarnings("unchecked")
+    | ^^^^^^^^^^^^^^^^^ decorator
+    |                   ^^^^^^^^^^^ string
+  4 | public class Main {
+    | ^^^^^^ keyword
+    |        ^^^^^ keyword
+    |              ^^^^ type
+  5 |     static final String TEXT = """
+    |     ^^^^^^ keyword
+    |            ^^^^^ keyword
+    |                  ^^^^^^ type
+    |                                ^^^ string
+  6 |         text block
+    | ^^^^^^^^^^^^^^^^^^ string
+  7 |         """;
+    | ^^^^^^^^^^^ string
+  8 |     public static void main(String[] args) { System.out.println('c' + 1L); }
+    |     ^^^^^^ keyword
+    |            ^^^^^^ keyword
+    |                   ^^^^ keyword
+    |                        ^^^^ function
+    |                             ^^^^^^ type
+    |                                              ^^^^^^ type
+    |                                                         ^^^^^^^ function
+    |                                                                 ^^^ string
+    |                                                                       ^^ number
+  9 | }

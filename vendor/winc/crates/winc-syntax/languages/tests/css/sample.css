@@ -1,0 +1,17 @@
+@import url("foo.css");
+@media screen and (max-width: 600px) {
+  .nav > li:hover, #main a::before {
+    color: #fff;
+    margin: 0 auto !important;
+    background: url(http://x.com/a.png) no-repeat;
+    width: calc(100% - 2px);
+    --main-color: rgba(0, 0, 0, .5);
+  }
+}
+a[href="x"] { color: red }
+h1,
+h2 { font: 12px/1.5 "Helvetica", sans-serif; }
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.a { grid-template-areas:
+    "a b"
+    "c d"; }

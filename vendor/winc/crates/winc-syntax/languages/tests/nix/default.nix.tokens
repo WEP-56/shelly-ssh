@@ -1,0 +1,20 @@
+  1 | { pkgs ? import <nixpkgs> {} }:
+    |          ^^^^^^ builtin
+  2 | # comment
+    | ^^^^^^^^^ comment
+  3 | let
+    | ^^^ keyword
+  4 |   name = "world ${pkgs.lib.version}";
+    |          ^^^^^^^^^ string
+    |                                   ^^ string
+  5 |   script = ''
+    |            ^^ string
+  6 |     echo ''${var} ${name}
+    | ^^^^^^^^^ string
+    |          ^^^ escape
+    |             ^^^^^^^^ string
+    |                         ^ string
+  7 |   '';
+    | ^^^^ string
+  8 | in pkgs.mkShell { buildInputs = [ ./path/to ]; }
+    | ^^ keyword

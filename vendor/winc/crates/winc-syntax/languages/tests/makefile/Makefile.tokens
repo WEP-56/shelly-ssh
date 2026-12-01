@@ -1,0 +1,20 @@
+  1 | # comment
+    | ^^^^^^^^^ comment
+  2 | CC := gcc
+  3 | SRC = $(wildcard *.c)
+    |       ^^^^^^^^^^ function
+  4 | OBJ = $(SRC:.c=.o)
+    |       ^^^^^^^^^^^^ variable
+  5 | all: $(OBJ)
+    | ^^^ property
+    |      ^^^^^^ variable
+  6 | 	$(CC) -o $@ $^ "$(CFLAGS)"
+    |  ^^^^^ variable
+    |           ^^ variable
+    |              ^^ variable
+    |                 ^ string
+    |                  ^^^^^^^^^ variable
+    |                           ^ string
+  7 | 	@echo $$HOME
+    |   ^^^^ builtin
+    |        ^^^^^^ variable

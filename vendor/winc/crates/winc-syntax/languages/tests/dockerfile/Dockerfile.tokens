@@ -1,0 +1,16 @@
+  1 | FROM ubuntu:22.04 AS build
+    | ^^^^ keyword
+    |             ^^^^^ number
+    |                   ^^ keyword
+  2 | # comment
+    | ^^^^^^^^^ comment
+  3 | RUN apt-get update && \
+    | ^^^ keyword
+  4 |     apt-get install -y curl
+  5 | ENV PATH="/opt/bin:$PATH"
+    | ^^^ keyword
+    |          ^^^^^^^^^^ string
+    |                    ^^^^^ variable
+    |                         ^ string
+  6 | COPY . /app
+    | ^^^^ keyword

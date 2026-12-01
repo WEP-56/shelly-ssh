@@ -1,0 +1,59 @@
+# HCL
+language hcl
+name HCL
+extensions tf tfvars hcl nomad tftest
+files .terraformrc terraform.rc
+comment line "#"
+comment line "//"
+comment block "/*" "*/"
+indent-after "{(["
+indent-unit "  "
+
+keywords keyword
+  resource data variable output module provider locals terraform moved import check for in if
+  else endif endfor dynamic
+keywords builtin
+  true false null string number bool list map set object tuple any
+role word before ( -> function
+
+mode code
+  /"(?:[^"\\]|\\.)*"|'[^']*'/   property lead /^[ \t]*(?:-[ \t]+)*/ ahead /[ \t]*(?:=)/
+  /[A-Za-z0-9_$.\-@\/%\x80-\xff][^\s="'()\[\]{},;#]*/   property lead /^[ \t]*(?:-[ \t]+)*/ ahead /[ \t]*(?:=)/
+  @spaces
+  /\/\*/   comment push block-comment0
+  /#.*/   comment
+  /\/\/.*/   comment
+  /"/   string push double
+  @heredocs-compact
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode block-comment0 kind comment
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode double kind string eol-pop
+  /\$\$/   string
+  /\$\{/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"$\\]+/   string
+
+mode interpolation base code
+  /\{/   text push interpolation-group
+  /\}/   string pop
+
+mode interpolation-group base code
+  /\{/   text push interpolation-group
+  /\}/   text pop
+
+mode heredoc kind string close keyword until-delim line
+  /.+/   string
+
+mode heredoc-indented kind string close keyword until-delim line indent base heredoc
+
+mode heredoc-literal kind string close keyword until-delim line
+
+mode heredoc-literal-indented kind string close keyword until-delim line indent

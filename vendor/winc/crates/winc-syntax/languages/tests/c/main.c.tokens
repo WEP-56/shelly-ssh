@@ -1,0 +1,33 @@
+  1 | #include <stdio.h>
+    | ^^^^^^^^ decorator
+    |          ^^^^^^^^^ string
+  2 | #define MAX(a, b) ((a) > (b) ? (a) : (b))
+    | ^^^^^^^ decorator
+    |         ^^^ function
+  3 |   #pragma once
+    |   ^^^^^^^^^^^^ decorator
+  4 | /* block
+    | ^^^^^^^^ comment
+  5 |    comment */
+    | ^^^^^^^^^^^^^ comment
+  6 | int main(void) {
+    | ^^^ builtin
+    |     ^^^^ function
+    |          ^^^^ builtin
+  7 |     char c = '\n';
+    |     ^^^^ builtin
+    |              ^^^^ string
+  8 |     printf("%d %s\n", MAX(1, 2), "x");
+    |     ^^^^^^ function
+    |            ^^^^^^ string
+    |                  ^^ escape
+    |                    ^ string
+    |                       ^^^ function
+    |                           ^ number
+    |                              ^ number
+    |                                  ^^^ string
+  9 |     return 0x10 + 1.5f;
+    |     ^^^^^^ keyword
+    |            ^^^^ number
+    |                   ^^^^ number
+ 10 | }

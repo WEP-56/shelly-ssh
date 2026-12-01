@@ -1,0 +1,18 @@
+  1 | #import <Foundation/Foundation.h>
+    | ^^^^^^^ decorator
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^ string
+  2 | @interface App : NSObject
+    | ^^^^^^^^^^ decorator
+  3 | @property (nonatomic) NSString *name;
+    | ^^^^^^^^^ decorator
+  4 | @end
+    | ^^^^ decorator
+  5 | @implementation App
+    | ^^^^^^^^^^^^^^^ decorator
+  6 | - (void)run { NSLog(@"%@ %d", self.name, @1.0); }
+    |    ^^^^ builtin
+    |               ^^^^^ function
+    |                      ^^^^^^^ string
+    |                               ^^^^ builtin
+  7 | @end
+    | ^^^^ decorator

@@ -1,0 +1,28 @@
+# LaTeX
+language latex
+name LaTeX
+extensions tex ltx sty cls dtx
+comment line "%"
+indent-unit "  "
+surround "$"
+
+
+mode code
+  @spaces
+  /%.*/   comment
+  /\$\$/   string push block-string0 delim "" "\\$\\$"
+  /\\\[/   string push block-string1 delim "" "\\\\]"
+  /\\\(/   string push block-string2 delim "" "\\\\)"
+  /\$/   string push block-string3 delim "" "\\$"
+  /\\[A-Za-z]+/   keyword
+  /\\./   text
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode block-string0 kind string until-delim
+
+mode block-string1 kind string until-delim
+
+mode block-string2 kind string until-delim
+
+mode block-string3 kind string until-delim

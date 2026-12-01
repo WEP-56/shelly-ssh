@@ -1,0 +1,34 @@
+# Less：在 CSS 之上，`@名字` 是变量，按装饰器着色，`@名字:` 声明变量；前面是空白的 `//`
+# 开始行注释。
+language less
+name Less
+extends css
+extensions less
+comment line "//"
+name-sigils "-@"
+
+mode code
+  @less-code
+
+mode block
+  @less-code
+
+mode value
+  @line-comments
+  @less-variables
+
+mode url
+  @less-variables
+
+fragment less-code
+  @line-comments
+  /@\{[^}\n]*\}/                               decorator   # 选择器与属性名中的插值
+  /\.-?[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff-]*/   function lead 1 ahead /[ \t]*\(/   # 混入
+  /@[A-Za-z_\x80-\xff-][A-Za-z0-9_\x80-\xff-]*/   property push value ahead /[ \t]*:/
+
+fragment line-comments
+  /(?:^|[ \t]+)\/\/.*/                         comment lead-space
+
+fragment less-variables
+  /@@?[A-Za-z_\x80-\xff-][A-Za-z0-9_\x80-\xff-]*/   decorator
+  /@\{[^}\n]*\}/                               decorator

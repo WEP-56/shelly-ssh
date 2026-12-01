@@ -1,0 +1,19 @@
+# Fish：沿用 Shell 的规则；没有 here 文档，单引号字符串中的反斜杠是转义。
+language fish
+name Fish
+extends shell
+extensions fish
+interpreters fish
+
+keywords keyword replace
+  if else end for in while break continue function return switch case begin and or not
+keywords builtin replace
+  set echo printf read cd pwd source exit test string math count contains status functions abbr
+  alias type command builtin set_color true false
+
+mode code
+  /<</                                         text
+
+mode single
+  /\\(?:.|$)/                                  escape
+  /[^'\\]+/                                   string

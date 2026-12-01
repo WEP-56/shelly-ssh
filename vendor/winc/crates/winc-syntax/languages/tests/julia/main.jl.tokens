@@ -1,0 +1,21 @@
+  1 | #= block
+    | ^^^^^^^^ comment
+  2 |    comment =#
+    | ^^^^^^^^^^^^^ comment
+  3 | function greet(name::String)
+    | ^^^^^^^^ keyword
+    |          ^^^^^ function
+    |                      ^^^^^^ builtin
+  4 |     println("Hello, $name and $(length(name))")
+    |     ^^^^^^^ builtin
+    |             ^^^^^^^^ string
+    |                     ^^^^^ variable
+    |                          ^^^^^^^ string
+    |                                 ^^^^^^ function
+    |                                             ^^ string
+  5 | end
+    | ^^^ keyword
+  6 | @time greet("x")
+    | ^^^^^ decorator
+    |       ^^^^^ function
+    |             ^^^ string

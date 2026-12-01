@@ -1,0 +1,6 @@
+*.rs text eol=lf
+*.toml text eol=lf
+*.syntax text eol=lf
+*.tokens text eol=lf whitespace=-blank-at-eol
+*.txt text eol=lf
+*.bin binary

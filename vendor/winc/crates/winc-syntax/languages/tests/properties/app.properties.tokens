@@ -1,0 +1,8 @@
+  1 | # comment
+    | ^^^^^^^^^ comment
+  2 | ! also a comment
+    | ^^^^^^^^^^^^^^^^ comment
+  3 | app.name = Winc
+    | ^^^^^^^^ property
+  4 | app.title: Editor
+    | ^^^^^^^^^ property

@@ -1,0 +1,7 @@
+# TSV：不按词法着色，按列着色由编辑区处理。
+language tsv
+name TSV
+extensions tsv tab
+
+mode text
+  /.+/                                           text

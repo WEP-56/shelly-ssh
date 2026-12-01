@@ -1,0 +1,11 @@
+  1 | ; comment
+    | ^^^^^^^^^ comment
+  2 | # also a comment
+    | ^^^^^^^^^^^^^^^^ comment
+  3 | [server]
+    | ^^^^^^^^ heading
+  4 | host = example.com
+    | ^^^^ property
+  5 | port = 8080
+    | ^^^^ property
+    |        ^^^^ number

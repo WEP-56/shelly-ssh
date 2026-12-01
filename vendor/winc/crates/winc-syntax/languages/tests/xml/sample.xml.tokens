@@ -1,0 +1,27 @@
+  1 | <?xml version="1.0" encoding="UTF-8"?>
+    |  ^^^^ decorator
+    |       ^^^^^^^ attribute
+    |               ^^^^^ string
+    |                     ^^^^^^^^ attribute
+    |                              ^^^^^^^ string
+  2 | <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "x.dtd">
+    |  ^^^^^^^^ decorator
+    |           ^^^^^ attribute
+    |                 ^^^^^^ attribute
+    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ string
+    |                                                      ^^^^^^^ string
+  3 | <root xmlns:a="u"><a:b x='1'>t &amp; <![CDATA[ x ]]></a:b><!-- c --></root>
+    |  ^^^^ tag
+    |       ^^^^^^^ attribute
+    |               ^^^ string
+    |                    ^^^ tag
+    |                        ^ attribute
+    |                          ^^^ string
+    |                                ^^^^^ escape
+    |                                      ^^^^^^^^^^^^^^^ string
+    |                                                       ^^^ tag
+    |                                                           ^^^^^^^^^^ comment
+    |                                                                       ^^^^ tag
+  4 | <script>var a = 1;</script>
+    |  ^^^^^^ tag
+    |                     ^^^^^^ tag

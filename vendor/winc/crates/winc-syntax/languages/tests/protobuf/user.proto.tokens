@@ -1,0 +1,18 @@
+  1 | syntax = "proto3";
+    | ^^^^^^ keyword
+    |          ^^^^^^^^ string
+  2 | package demo;
+    | ^^^^^^^ keyword
+  3 | // A user.
+    | ^^^^^^^^^^ comment
+  4 | message User {
+    | ^^^^^^^ keyword
+    |         ^^^^ type
+  5 |   string name = 1;
+    |   ^^^^^^ builtin
+    |                 ^ number
+  6 |   repeated int32 ids = 2;
+    |   ^^^^^^^^ keyword
+    |            ^^^^^ builtin
+    |                        ^ number
+  7 | }

@@ -10,6 +10,14 @@ pub struct AuthPrompt {
     values: Vec<Zeroizing<String>>,
 }
 impl AuthPrompt {
+    pub fn canceled(&self) -> bool {
+        match self.request.as_ref() {
+            Some(UserPrompt::TrustHost { reply, .. }) => reply.is_closed(),
+            Some(UserPrompt::Secret { reply, .. }) => reply.is_closed(),
+            Some(UserPrompt::Keyboard { reply, .. }) => reply.is_closed(),
+            None => true,
+        }
+    }
     pub fn new(session_id: String, generation: u64, request: UserPrompt) -> Self {
         let count = match &request {
             UserPrompt::Keyboard { fields, .. } => fields.len(),

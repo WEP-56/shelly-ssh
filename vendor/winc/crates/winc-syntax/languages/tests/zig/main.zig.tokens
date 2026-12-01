@@ -1,0 +1,22 @@
+  1 | const std = @import("std");
+    | ^^^^^ keyword
+    |             ^^^^^^^ decorator
+    |                     ^^^^^ string
+  2 | pub fn main() void {
+    | ^^^ keyword
+    |     ^^ keyword
+    |        ^^^^ function
+    |               ^^^^ builtin
+  3 |     const text =
+    |     ^^^^^ keyword
+  4 |         \\multi line
+    |         ^^^^^^^^^^^^ string
+  5 |         \\string
+    |         ^^^^^^^^ string
+  6 |     ;
+  7 |     std.debug.print("{s}\n", .{text});
+    |               ^^^^^ function
+    |                     ^^^^ string
+    |                         ^^ escape
+    |                           ^ string
+  8 | }

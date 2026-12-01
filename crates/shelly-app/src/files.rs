@@ -286,7 +286,7 @@ pub async fn run(
                 FileCommand::Open(path) => {
                     let result = match sftp.read_document(&path).await {
                         Ok(remote) => {
-                            let document_id = format!("{id}:{path}");
+                            let document_id = format!("{id}:{}", uuid::Uuid::new_v4());
                             let host_id = host_id.clone();
                             tokio::task::spawn_blocking(move || {
                                 EditorDocument::from_download(document_id, host_id, remote)

@@ -1,0 +1,4 @@
+# A query
+query User($id: ID!) @cached {
+  user(id: $id) { name description: """block""" }
+}

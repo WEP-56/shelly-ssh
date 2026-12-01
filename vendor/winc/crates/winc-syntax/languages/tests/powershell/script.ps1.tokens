@@ -1,0 +1,22 @@
+  1 | # comment
+    | ^^^^^^^^^ comment
+  2 | <# block
+    | ^^^^^^^^ comment
+  3 |    comment #>
+    | ^^^^^^^^^^^^^ comment
+  4 | $name = "world $env:USER $(Get-Date)"
+    | ^^^^^ variable
+    |         ^^^^^^^ string
+    |                ^^^^^^^^^ variable
+    |                         ^^^ string
+    |                                    ^^ string
+  5 | Write-Host 'single $no' `n
+    |            ^^^^^^^^^^^^ string
+  6 | $text = @"
+    | ^^^^^ variable
+    |         ^^ string
+  7 | here $name
+    | ^^^^^ string
+    |      ^^^^^ variable
+  8 | "@
+    | ^^ string

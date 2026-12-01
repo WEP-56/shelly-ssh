@@ -1,0 +1,17 @@
+  1 | cmake_minimum_required(VERSION 3.20)
+    | ^^^^^^^^^^^^^^^^^^^^^^ function
+    |                                ^^^^ number
+  2 | # comment
+    | ^^^^^^^^^ comment
+  3 | #[[ bracket
+    | ^^^^^^^^^^^ comment
+  4 | comment ]]
+    | ^^^^^^^^^^ comment
+  5 | project(Demo)
+    | ^^^^^^^ function
+  6 | set(NAME "value ${CMAKE_SOURCE_DIR}" [==[raw]==])
+    | ^^^ function
+    |          ^^^^^^^ string
+    |                 ^^^^^^^^^^^^^^^^^^^ variable
+    |                                    ^ string
+    |                                      ^^^^^^^^^^^ string

@@ -1,0 +1,100 @@
+# Perl
+language perl
+name Perl
+extensions pl pm t psgi pod
+files latexmkrc .latexmkrc LatexMk
+interpreters perl
+comment line "#"
+comment block "=pod" "=cut"
+comment block "=head" "=cut"
+comment block "=over" "=cut"
+comment block "=item" "=cut"
+comment block "=begin" "=cut"
+comment block "=for" "=cut"
+comment block "=encoding" "=cut"
+indent-after "{(["
+editor single-quotes backticks
+
+keywords keyword
+  my our local state sub package use no require if elsif else unless while until for foreach do
+  last next redo return and or not xor eq ne lt gt le ge cmp given when default BEGIN END __END__
+  __DATA__
+keywords builtin
+  print printf say die warn open close chomp chop defined undef scalar ref bless shift push pop
+  unshift splice keys values each exists delete join split map grep sort reverse length substr
+  sprintf lc uc wantarray eval
+role word before ( -> function
+
+mode code
+  @spaces
+  /^=pod.*$/   comment push line-comment-block0
+  /^=head.*$/   comment push line-comment-block1
+  /^=over.*$/   comment push line-comment-block2
+  /^=item.*$/   comment push line-comment-block3
+  /^=begin.*$/   comment push line-comment-block4
+  /^=for.*$/   comment push line-comment-block5
+  /^=encoding.*$/   comment push line-comment-block6
+  /#.*/   comment
+  /"/   string push double
+  /'/   string push single
+  /`/   string push backtick
+  @variables-dollar
+  @heredocs-compact
+  /\/(?:[^\/\\\[ ]|\\.|\[(?:[^\]\\]|\\.)*\])(?:[^\/\\\[]|\\.|\[(?:[^\]\\]|\\.)*\])*\/[a-z]*/   string if-not-value
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode line-comment-block0 kind comment
+  /^=cut.*$/   comment pop
+  /.+/   comment
+
+mode line-comment-block1 kind comment
+  /^=cut.*$/   comment pop
+  /.+/   comment
+
+mode line-comment-block2 kind comment
+  /^=cut.*$/   comment pop
+  /.+/   comment
+
+mode line-comment-block3 kind comment
+  /^=cut.*$/   comment pop
+  /.+/   comment
+
+mode line-comment-block4 kind comment
+  /^=cut.*$/   comment pop
+  /.+/   comment
+
+mode line-comment-block5 kind comment
+  /^=cut.*$/   comment pop
+  /.+/   comment
+
+mode line-comment-block6 kind comment
+  /^=cut.*$/   comment pop
+  /.+/   comment
+
+mode double kind string eol-pop
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"$\\]+/   string
+
+mode single kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'/   string pop
+  /[^'\\]+/   string
+
+mode backtick kind string
+  @string-variables-dollar
+  /`/   string pop
+  /[^`$]+/   string
+
+mode heredoc kind string close keyword until-delim line
+  @string-variables-dollar
+  /[^$@%!]+/   string
+
+mode heredoc-indented kind string close keyword until-delim line indent base heredoc
+
+mode heredoc-literal kind string close keyword until-delim line
+
+mode heredoc-literal-indented kind string close keyword until-delim line indent

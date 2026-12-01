@@ -1,0 +1,5 @@
+# 微信小程序的 WXSS：与 CSS 相同（多出的 `rpx` 等单位不影响着色）。
+language wxss
+name WXSS
+extends css
+extensions wxss

@@ -1,0 +1,13 @@
+  1 | # A query
+    | ^^^^^^^^^ comment
+  2 | query User($id: ID!) @cached {
+    | ^^^^^ keyword
+    |       ^^^^ type
+    |            ^^^ variable
+    |                 ^^ builtin
+    |                      ^^^^^^^ decorator
+  3 |   user(id: $id) { name description: """block""" }
+    |   ^^^^ function
+    |            ^^^ variable
+    |                                     ^^^^^^^^^^^ string
+  4 | }

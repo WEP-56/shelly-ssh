@@ -1,0 +1,7 @@
+# CSV：不按词法着色，按列着色由编辑区处理。
+language csv
+name CSV
+extensions csv
+
+mode text
+  /.+/                                           text

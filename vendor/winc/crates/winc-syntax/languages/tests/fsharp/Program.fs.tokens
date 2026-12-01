@@ -1,0 +1,20 @@
+  1 | // comment
+    | ^^^^^^^^^^ comment
+  2 | (* block *)
+    | ^^^^^^^^^^^ comment
+  3 | let greet name = printfn $"Hello, {name}"
+    | ^^^ keyword
+    |                  ^^^^^^^ builtin
+    |                           ^^^^^^^^^ string
+    |                                        ^^ string
+  4 | type Point = { X: float }
+    | ^^^^ keyword
+    |      ^^^^^ type
+    |                   ^^^^^ builtin
+  5 | #if DEBUG
+    | ^^^ decorator
+  6 | let debug = true
+    | ^^^ keyword
+    |             ^^^^ builtin
+  7 | #endif
+    | ^^^^^^ decorator

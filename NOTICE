@@ -47,3 +47,11 @@ licenses/WinSSH-Pro-Apache-2.0.txt.
 The text encoding detection policy in crates/shelly-editor/src/codec.rs
 was implemented with reference to Winc crates/winc-search/src/text.rs
 at the Winc commit identified above.
+
+Vendored Winc editor components
+
+vendor/winc contains winc-core, winc-syntax and winc-emoji at the Winc
+commit identified above, including language definitions and the syntax-only
+source generator. Its original GPL-3.0-or-later LICENSE and NOTICE are
+preserved. Shelly's document adapter remains GPL-3.0-only.
+Local manifest/checkout adaptations are recorded in vendor/winc/SHELLY.md.

@@ -1,0 +1,68 @@
+  1 | @import url("foo.css");
+    | ^^^^^^^ decorator
+    |         ^^^ function
+    |             ^^^^^^^^^ string
+  2 | @media screen and (max-width: 600px) {
+    | ^^^^^^ decorator
+    |               ^^^ keyword
+    |                               ^^^^^ number
+  3 |   .nav > li:hover, #main a::before {
+    |   ^^^^ attribute
+    |          ^^ tag
+    |            ^^^^^^ builtin
+    |                    ^^^^^ attribute
+    |                          ^ tag
+    |                           ^^^^^^^^ builtin
+  4 |     color: #fff;
+    |     ^^^^^ property
+    |            ^^^^ number
+  5 |     margin: 0 auto !important;
+    |     ^^^^^^ property
+    |             ^ number
+    |                     ^^^^^^^^^ keyword
+  6 |     background: url(http://x.com/a.png) no-repeat;
+    |     ^^^^^^^^^^ property
+    |                 ^^^ function
+  7 |     width: calc(100% - 2px);
+    |     ^^^^^ property
+    |            ^^^^ function
+    |                 ^^^ number
+    |                        ^^^ number
+  8 |     --main-color: rgba(0, 0, 0, .5);
+    |     ^^^^^^^^^^^^ property
+    |                   ^^^^ function
+    |                        ^ number
+    |                           ^ number
+    |                              ^ number
+    |                                 ^^ number
+  9 |   }
+ 10 | }
+ 11 | a[href="x"] { color: red }
+    | ^ tag
+    |        ^^^ string
+    |               ^^^^^ property
+ 12 | h1,
+    | ^^ tag
+ 13 | h2 { font: 12px/1.5 "Helvetica", sans-serif; }
+    | ^^ tag
+    |      ^^^^ property
+    |            ^^^^ number
+    |                 ^^^ number
+    |                     ^^^^^^^^^^^ string
+ 14 | @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    | ^^^^^^^^^^ decorator
+    |                   ^^^^ keyword
+    |                          ^^^^^^^^^ property
+    |                                     ^^^^^^ function
+    |                                            ^^^^ number
+    |                                                     ^^ keyword
+    |                                                          ^^^^^^^^^ property
+    |                                                                     ^^^^^^ function
+    |                                                                            ^^^^^^ number
+ 15 | .a { grid-template-areas:
+    | ^^ attribute
+    |      ^^^^^^^^^^^^^^^^^^^ property
+ 16 |     "a b"
+    |     ^^^^^ string
+ 17 |     "c d"; }
+    |     ^^^^^ string

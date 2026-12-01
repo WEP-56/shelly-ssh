@@ -1,0 +1,7 @@
+syntax = "proto3";
+package demo;
+// A user.
+message User {
+  string name = 1;
+  repeated int32 ids = 2;
+}

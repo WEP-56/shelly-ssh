@@ -1,0 +1,9 @@
+  1 | -module(app).
+    |  ^^^^^^ function
+  2 | % comment
+    | ^^^^^^^^^ comment
+  3 | greet(Name) -> io:format("Hello, ~s~n", [Name]), 'quoted atom'.
+    | ^^^^^ function
+    |                   ^^^^^^ function
+    |                          ^^^^^^^^^^^^^ string
+    |                                                  ^^^^^^^^^^^^^ string

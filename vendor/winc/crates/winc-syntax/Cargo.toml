@@ -1,0 +1,19 @@
+[package]
+name = "winc-syntax"
+description = "语法高亮：语言定义在构建前编译成 DFA 规则数据，运行时逐行查表给出 token。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+winc-core.workspace = true
+ropey.workspace = true
+regex-automata.workspace = true
+miniz_oxide.workspace = true
+memchr.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,43 @@
+# Lua
+language lua
+name Lua
+extensions lua luau rockspec
+interpreters lua luajit
+comment line "--"
+indent-after "{(["
+editor single-quotes
+long-bracket-comments "--"
+
+keywords keyword
+  and break do else elseif end for function goto if in local not or repeat return then until
+  while
+keywords builtin
+  true false nil self _G _ENV print pairs ipairs require type tostring tonumber setmetatable
+  getmetatable pcall xpcall error assert select next rawget rawset unpack table string math os io
+  coroutine utf8 debug
+role word before ( -> function
+
+mode code
+  @spaces
+  /--\[=*\[/   comment push long-comment delim "--[" "]$]"
+  /\[=*\[/   string push long-string delim "[" "]$]"
+  /--.*/   comment
+  /"/   string push double
+  /'/   string push single
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode long-comment kind comment until-delim
+
+mode long-string kind string until-delim
+
+mode double kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\]+/   string
+
+mode single kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'/   string pop
+  /[^'\\]+/   string

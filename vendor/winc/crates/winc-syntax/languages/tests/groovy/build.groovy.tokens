@@ -1,0 +1,15 @@
+  1 | def name = 'single $notExpanded'
+    | ^^^ keyword
+    |            ^^^^^^^^^^^^^^^^^^^^^ string
+  2 | println "Hello $name ${name.size()}"
+    |         ^^^^^^^ string
+    |                ^^^^^ variable
+    |                     ^^^ string
+    |                             ^^^^ function
+    |                                   ^^ string
+  3 | task build(type: Copy) {
+    |      ^^^^^ function
+    |                  ^^^^ type
+  4 |     from 'src'
+    |          ^^^^^ string
+  5 | }

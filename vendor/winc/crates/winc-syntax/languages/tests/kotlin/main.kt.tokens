@@ -1,0 +1,24 @@
+  1 | package demo
+    | ^^^^^^^ keyword
+  2 | /* outer /* nested */ still */
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  3 | data class User(val name: String)
+    |      ^^^^^ keyword
+    |            ^^^^ type
+    |                 ^^^ keyword
+    |                           ^^^^^^ builtin
+  4 | fun greet(u: User) = "Hello, $name and ${u.name.length}!"
+    | ^^^ keyword
+    |     ^^^^^ function
+    |              ^^^^ type
+    |                      ^^^^^^^^ string
+    |                              ^^^^^ variable
+    |                                   ^^^^^^^ string
+    |                                                       ^^^ string
+  5 | val raw = """multi
+    | ^^^ keyword
+    |           ^^^^^^^^ string
+  6 | line $x"""
+    | ^^^^^ string
+    |      ^^ variable
+    |        ^^^ string

@@ -1,0 +1,47 @@
+  1 | /// Doc comment with `code`.
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  2 | #[derive(Debug, Clone)]
+    | ^^^^^^^^ decorator
+    |          ^^^^^ type
+    |                 ^^^^^ type
+  3 | pub struct Point<'a> { name: &'a str, x: f64 }
+    | ^^^ keyword
+    |     ^^^^^^ keyword
+    |            ^^^^^ type
+    |                                  ^^^ builtin
+    |                                          ^^^ builtin
+  4 | 
+  5 | fn main() {
+    | ^^ keyword
+    |    ^^^^ function
+  6 |     let s: &'static str = "x";
+    |     ^^^ keyword
+    |              ^^^^^^ keyword
+    |                     ^^^ builtin
+    |                           ^^^ string
+  7 |     let raw = r#"a "quoted" \n raw"#;
+    |     ^^^ keyword
+    |               ^^^^^^^^^^^^^^^^^^^^^^ string
+  8 |     let s = "tab\there \u{1F600} end";
+    |     ^^^ keyword
+    |             ^^^^ string
+    |                 ^^ escape
+    |                   ^^^^^ string
+    |                        ^^^^^^^^^ escape
+    |                                 ^^^^^ string
+  9 |     let c = '❯';
+    |     ^^^ keyword
+    |             ^^^ string
+ 10 |     println!("{}", Point { name: "p", x: 1.5e3 }.x);
+    |     ^^^^^^^ function
+    |              ^^^^ string
+    |                    ^^^^^ type
+    |                                  ^^^ string
+    |                                          ^^^^^ number
+ 11 |     /* outer /* nested */ still comment */
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+ 12 |     let n = 0xFF_u8 + 1_000;
+    |     ^^^ keyword
+    |             ^^^^^^^ number
+    |                       ^^^^^ number
+ 13 | }

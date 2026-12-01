@@ -1,0 +1,53 @@
+  1 | #!/bin/bash
+    | ^^^^^^^^^^^ comment
+  2 | # comment, not $# or a#b
+    | ^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  3 | name="world $HOME ${x:-y} $(date +%s)"
+    |      ^^^^^^^ string
+    |             ^^^^^ variable
+    |                  ^ string
+    |                   ^^^^^^^ variable
+    |                          ^^^ string
+    |                                     ^^ string
+  4 | echo 'single $not' "$name" `uname` $# a#b
+    | ^^^^ builtin
+    |      ^^^^^^^^^^^^^ string
+    |                    ^ string
+    |                     ^^^^^ variable
+    |                          ^ string
+    |                            ^^^^^^^ string
+    |                                    ^^ variable
+  5 | greet() { echo "hi"; }
+    | ^^^^^ function
+    |           ^^^^ builtin
+    |                ^^^^ string
+  6 | cat <<EOF2 | grep x
+    |     ^^^^^^ keyword
+  7 | heredoc $name $(pwd)
+    | ^^^^^^^^ string
+    |         ^^^^^ variable
+    |              ^^^ string
+    |                 ^^^ builtin
+    |                    ^ string
+  8 | EOF2
+    | ^^^^ keyword
+  9 | cat <<-'END'
+    |     ^^^^^^^^ keyword
+ 10 | 	literal $no
+    | ^^^^^^^^^^^^ string
+ 11 | 	END
+    |  ^^^ keyword
+ 12 | out="$(
+    |     ^^^ string
+ 13 |   ls -la
+ 14 | )"
+    | ^^ string
+ 15 | for i in 1 2; do echo $i; done
+    | ^^^ keyword
+    |       ^^ keyword
+    |          ^ number
+    |            ^ number
+    |               ^^ keyword
+    |                  ^^^^ builtin
+    |                       ^^ variable
+    |                           ^^^^ keyword

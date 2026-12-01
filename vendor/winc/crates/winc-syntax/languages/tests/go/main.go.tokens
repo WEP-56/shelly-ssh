@@ -1,0 +1,30 @@
+  1 | package main
+    | ^^^^^^^ keyword
+  2 | 
+  3 | import "fmt"
+    | ^^^^^^ keyword
+    |        ^^^^^ string
+  4 | 
+  5 | // Point is a value.
+    | ^^^^^^^^^^^^^^^^^^^^ comment
+  6 | type Point struct{ X, Y float64 }
+    | ^^^^ keyword
+    |            ^^^^^^ keyword
+    |                         ^^^^^^^ builtin
+  7 | 
+  8 | func main() {
+    | ^^^^ keyword
+    |      ^^^^ function
+  9 | 	raw := `C:\path` + "tab\t" + 'x'
+    |         ^^^^^^^^^ string
+    |                     ^^^^ string
+    |                         ^^ escape
+    |                           ^ string
+    |                               ^^^ string
+ 10 | 	fmt.Println(raw, 0x1F, 1.5e3, Point{1, 2})
+    |      ^^^^^^^ function
+    |                   ^^^^ number
+    |                         ^^^^^ number
+    |                                      ^ number
+    |                                         ^ number
+ 11 | }

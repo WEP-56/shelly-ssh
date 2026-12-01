@@ -1,0 +1,39 @@
+  1 | # frozen_string_literal: true
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  2 | =begin
+    | ^^^^^^ comment
+  3 | block comment
+    | ^^^^^^^^^^^^^ comment
+  4 | =end
+    | ^^^^ comment
+  5 | class Greeter < Base::Struct
+    | ^^^^^ keyword
+    |       ^^^^^^^ type
+    |                 ^^^^ type
+    |                       ^^^^^^ type
+  6 |   attr_reader :name
+    |   ^^^^^^^^^^^ keyword
+    |               ^^^^^ variable
+  7 |   def greet(who = "world") = "Hello, #{who}! #{@name} #{$stdout}"
+    |   ^^^ keyword
+    |       ^^^^^ function
+    |                   ^^^^^^^ string
+    |                              ^^^^^^^^^^ string
+    |                                           ^^^^^ string
+    |                                                ^^^^^ variable
+    |                                                     ^^^^ string
+    |                                                         ^^^^^^^ variable
+    |                                                                ^^ string
+  8 |   WORDS = %w[a b c] + %i(x y)
+    |           ^^^^^^^^^ string
+    |                       ^^^^^^^ string
+  9 |   PATTERN = /a+b/i
+    |             ^^^^^^ string
+ 10 |   SQL = <<~EOS
+    |         ^^^^^^ keyword
+ 11 |     SELECT #{name}
+    | ^^^^^^^^^^^^^^^^^^ string
+ 12 |   EOS
+    |   ^^^ keyword
+ 13 | end
+    | ^^^ keyword

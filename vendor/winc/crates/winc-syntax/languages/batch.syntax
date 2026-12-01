@@ -1,0 +1,41 @@
+# Batch
+language batch
+name Batch
+extensions bat cmd
+comment line "::"
+comment line "REM "
+comment line "rem "
+comment line "Rem "
+comment line "@REM "
+comment line "@rem "
+ignore-case
+
+keywords keyword
+  if else for in do goto call exit set setlocal endlocal not exist defined errorlevel equ neq lss
+  leq gtr geq shift pause
+keywords builtin
+  echo cd chdir pushd popd cls copy xcopy del erase dir mkdir md rd rmdir move ren rename type
+  start title color choice timeout where
+role word before ( -> function
+
+mode code
+  /(?:^|[ \t]+)::.*/   comment lead-space
+  /(?:^|[ \t]+)REM .*/   comment lead-space
+  /(?:^|[ \t]+)rem .*/   comment lead-space
+  /(?:^|[ \t]+)Rem .*/   comment lead-space
+  /(?:^|[ \t]+)@REM .*/   comment lead-space
+  /(?:^|[ \t]+)@rem .*/   comment lead-space
+  @spaces
+  /"/   string push double
+  /\^./   text
+  @variables-batch
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode double kind string eol-pop
+  @string-variables-batch
+  /\^(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^!"%\^]+/   string

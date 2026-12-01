@@ -1,0 +1,70 @@
+# Groovy
+language groovy
+name Groovy
+extensions groovy gradle
+files Jenkinsfile
+prefixes Jenkinsfile.
+interpreters groovy
+comment line "//"
+comment block "/*" "*/"
+indent-after "{(["
+editor single-quotes triple-quotes
+
+keywords keyword
+  abstract as assert break case catch class const continue def default do else enum extends final
+  finally for goto if implements import in instanceof interface native new package permits
+  private protected public record return sealed static strictfp super switch synchronized this
+  threadsafe throw throws trait transient try var void volatile while yield
+keywords builtin
+  true false null boolean byte char short int long float double
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @spaces
+  /\/\*/   comment push block-comment0
+  /\/\/.*/   comment
+  /"""/   string push triple-double
+  /'''/   string push triple-single
+  /"/   string push double
+  /'/   string push single
+  /@[A-Za-z_\xc0-\xff][A-Za-z0-9_.\x80-\xff]*/   decorator
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode block-comment0 kind comment
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode triple-double kind string
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"$\\]+/   string
+
+mode triple-single kind string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'''/   string pop
+  /[^'\\]+/   string
+
+mode double kind string eol-pop
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"$\\]+/   string
+
+mode single kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'/   string pop
+  /[^'\\]+/   string
+
+mode interpolation base code
+  /\{/   text push interpolation-group
+  /\}/   string pop
+
+mode interpolation-group base code
+  /\{/   text push interpolation-group
+  /\}/   text pop

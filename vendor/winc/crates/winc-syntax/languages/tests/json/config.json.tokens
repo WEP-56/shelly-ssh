@@ -1,0 +1,24 @@
+  1 | {
+  2 |   // JSONC comment
+    |   ^^^^^^^^^^^^^^^^ comment
+  3 |   "name": "winc",
+    |   ^^^^^^ property
+    |           ^^^^^^ string
+  4 |   "version": 1.25e2,
+    |   ^^^^^^^^^ property
+    |              ^^^^^^ number
+  5 |   "escaped \"key\"": [true, false, null, "aA"],
+    |   ^^^^^^^^^ property
+    |            ^^ escape
+    |              ^^^ property
+    |                 ^^ escape
+    |                   ^ property
+    |                       ^^^^ builtin
+    |                             ^^^^^ builtin
+    |                                    ^^^^ builtin
+    |                                          ^^^^ string
+  6 |   "nested":{"inner":1}
+    |   ^^^^^^^^ property
+    |             ^^^^^^^ property
+    |                     ^ number
+  7 | }

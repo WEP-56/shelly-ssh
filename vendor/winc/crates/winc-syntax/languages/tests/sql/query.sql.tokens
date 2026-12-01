@@ -1,0 +1,12 @@
+  1 | -- comment
+    | ^^^^^^^^^^ comment
+  2 | /* block */
+    | ^^^^^^^^^^^ comment
+  3 | SELECT "Name", `type`, 'it''s' FROM users WHERE id = 42;
+    | ^^^^^^ keyword
+    |        ^^^^^^ property
+    |                ^^^^^^ property
+    |                        ^^^^^^^ string
+    |                                ^^^^ keyword
+    |                                           ^^^^^ keyword
+    |                                                      ^^ number

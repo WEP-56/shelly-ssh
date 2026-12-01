@@ -1,0 +1,7 @@
+  1 | ; comment
+    | ^^^^^^^^^ comment
+  2 | (defn greet [name]
+    |  ^^^^ keyword
+  3 |   (str "Hello, " name :keyword))
+    |        ^^^^^^^^^ string
+    |                       ^^^^^^^^ variable

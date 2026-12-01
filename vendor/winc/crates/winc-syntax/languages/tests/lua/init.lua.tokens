@@ -1,0 +1,17 @@
+  1 | -- comment
+    | ^^^^^^^^^^ comment
+  2 | --[[ long
+    | ^^^^^^^^^ comment
+  3 | comment ]]
+    | ^^^^^^^^^^ comment
+  4 | local s = [==[long
+    | ^^^^^ keyword
+    |           ^^^^^^^^ string
+  5 | string]==]
+    | ^^^^^^^^^^ string
+  6 | function greet(name) return "Hello, " .. name end
+    | ^^^^^^^^ keyword
+    |          ^^^^^ function
+    |                      ^^^^^^ keyword
+    |                             ^^^^^^^^^ string
+    |                                               ^^^ keyword

@@ -1,0 +1,11 @@
+  1 | (* comment (* nested *) *)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  2 | let greet name = Printf.printf "Hello, %s\n" name
+    | ^^^ keyword
+    |                  ^^^^^^ type
+    |                                ^^^^^^^^^^ string
+    |                                          ^^ escape
+    |                                            ^ string
+  3 | type point = { x : float }
+    | ^^^^ keyword
+    |                    ^^^^^ builtin

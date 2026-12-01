@@ -1,0 +1,27 @@
+  1 | <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+    |  ^^^ tag
+    |      ^^^^^ attribute
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ string
+    |                                         ^^^^^^^ attribute
+    |                                                 ^^^^^^^^^^^ string
+  2 |   <style>circle { fill: #f00; }</style>
+    |    ^^^^^ tag
+    |          ^^^^^^ tag
+    |                   ^^^^ property
+    |                         ^^^^ number
+    |                                  ^^^^^ tag
+  3 |   <circle cx="5" cy="5" r="4"/>
+    |    ^^^^^^ tag
+    |           ^^ attribute
+    |              ^^^ string
+    |                  ^^ attribute
+    |                     ^^^ string
+    |                         ^ attribute
+    |                           ^^^ string
+  4 |   <script>let a = 1;</script>
+    |    ^^^^^^ tag
+    |           ^^^ keyword
+    |                   ^ number
+    |                       ^^^^^^ tag
+  5 | </svg>
+    |   ^^^ tag

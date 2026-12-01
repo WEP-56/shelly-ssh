@@ -1,0 +1,24 @@
+  1 | ;;; A Common Lisp sample
+    | ^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  2 | #| block #| nested |# comment |#
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  3 | (defun square (x)
+    |  ^^^^^ keyword
+    |        ^^^^^^ function
+  4 |   "Return the square of X."
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^ string
+  5 |   (* x x))
+  6 | (defparameter *limit* 10)
+    |  ^^^^^^^^^^^^ keyword
+    |               ^^^^^^^ function
+    |                       ^^ number
+  7 | (let ((name #\a) (keys '(:test #'equal)))
+    |  ^^^ keyword
+    |             ^^^ string
+    |                          ^^^^^ builtin
+    |                                  ^^^^^ keyword
+  8 |   (format t "~a ~d~%" name (square #x1F)))
+    |    ^^^^^^ keyword
+    |           ^ keyword
+    |             ^^^^^^^^^ string
+    |                                    ^^^^ number

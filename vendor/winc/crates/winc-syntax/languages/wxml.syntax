@@ -1,0 +1,13 @@
+# 微信小程序的 WXML：按 HTML 着色，`<wxs>` 的内容按 WXS 着色。
+language wxml
+name WXML
+extends html
+extensions wxml
+
+mode text
+  /<(?i:wxs)\b/                                tag lead 1 push wxs-tag
+
+mode wxs-tag
+  />/                                          text embed wxs delim "" "</wxs"
+  /<\/(?i:wxs)/                                tag lead 2 switch tag
+  @attributes

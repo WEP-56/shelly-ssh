@@ -1,0 +1,19 @@
+  1 | @echo off
+    |  ^^^^ builtin
+  2 | rem comment
+    | ^^^^^^^^^^^ comment
+  3 | :: also a comment
+    | ^^^^^^^^^^^^^^^^^ comment
+  4 | set "VAR=value %OTHER%"
+    | ^^^ keyword
+    |     ^^^^^^^^^^^ string
+    |                ^^^^^^^ variable
+    |                       ^ string
+  5 | for %%i in (*.txt) do echo %%i !VAR!
+    | ^^^ keyword
+    |     ^^^ variable
+    |         ^^ keyword
+    |                    ^^ keyword
+    |                       ^^^^ builtin
+    |                            ^^^ variable
+    |                                ^^^^^ variable

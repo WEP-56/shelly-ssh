@@ -1,0 +1,42 @@
+  1 | {% comment %} note {% endcomment %}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  2 | {% if user.name == "x" and a %}<p class="{{ c | upcase }}">{{ user.name | default: 'Anon' }}</p>{% endif %}
+    | ^^ decorator
+    |    ^^ keyword
+    |                    ^^^ string
+    |                        ^^^ keyword
+    |                              ^^ decorator
+    |                                 ^ tag
+    |                                   ^^^^^ attribute
+    |                                         ^^^^^^^^^^^^^^^^^^ string
+    |                                                            ^^ decorator
+    |                                                                           ^^^^^^^ function
+    |                                                                                    ^^^^^^ string
+    |                                                                                           ^^ decorator
+    |                                                                                               ^ tag
+    |                                                                                                 ^^ decorator
+    |                                                                                                    ^^^^^ keyword
+    |                                                                                                          ^^ decorator
+  3 | {%- assign x = 1 -%}
+    | ^^^ decorator
+    |     ^^^^^^ keyword
+    |                ^ number
+    |                  ^^^ decorator
+  4 | {{ a
+    | ^^ decorator
+  5 |   | b }}
+    |     ^ function
+    |       ^^ decorator
+  6 | <input {% if a %}checked{% endif %}>
+    |  ^^^^^ tag
+    |        ^^ decorator
+    |           ^^ keyword
+    |                ^^ decorator
+    |                  ^^^^^^^ attribute
+    |                         ^^ decorator
+    |                            ^^^^^ keyword
+    |                                  ^^ decorator
+  7 | {% # inline comment %}
+    | ^^ decorator
+    |    ^^^^^^^^^^^^^^^^^ comment
+    |                     ^^ decorator

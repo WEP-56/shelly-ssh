@@ -1,0 +1,23 @@
+  1 | defmodule App do
+    | ^^^^^^^^^ keyword
+    |           ^^^ type
+    |               ^^ keyword
+  2 |   @moduledoc """
+    |   ^^^^^^^^^^ decorator
+    |              ^^^ string
+  3 |   Docs
+    | ^^^^^^ string
+  4 |   """
+    | ^^^^^ string
+  5 |   def greet(name), do: "Hello, #{name}!"
+    |   ^^^ keyword
+    |       ^^^^^ function
+    |                    ^^ keyword
+    |                        ^^^^^^^^^^ string
+    |                                      ^^^ string
+  6 |   def ok?, do: :ok
+    |   ^^^ keyword
+    |            ^^ keyword
+    |                ^^^ variable
+  7 | end
+    | ^^^ keyword

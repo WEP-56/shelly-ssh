@@ -1,0 +1,70 @@
+# Markdown（CommonMark 与 GFM）
+language markdown
+name Markdown
+table dense
+extensions md markdown mdown mkd mkdn
+comment block "<!--" "-->"
+surround "*_~$"
+indent-unit "  "
+editor cjk-pairs
+
+mode text base inline
+  # 块级结构：只在行首识别。
+  /^ {0,3}#{1,6}(?:[ \t].*)?$/                 heading
+  /^ {0,3}=+[ \t]*$/                           heading       # Setext 标题的下划线
+  # 代码块：信息字符串指明的语言着色内容，直到同样字符、不短于开头的围栏独占一行。
+  /^ {0,3}(?:`{3,}[^`]*|~{3,}.*)$/              string embed-info delim-run delim-line
+  /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/   keyword   # 表格的分隔行
+  /^\|/                                        keyword push table-row
+  /^ {0,3}>(?:[ \t]?>)*/                        keyword lead-space push item-start
+  /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/   keyword   # 分隔线
+  /^ {0,3}\[[^\]]+\]:/                          link ahead 1 push link-definition
+  /^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]/        keyword lead-space ahead 1 push item-start
+
+# 行内结构，正文与表格行共用。
+mode inline
+  /\\[!-\/:-@\[-`{-~]/                         text          # 转义的标点
+  /``[^`](?:[^`]|`[^`])*``/                    string
+  /`[^`]+`/                                    string
+  /\*\*[^*]+\*\*/                              strong
+  /__[^_]+__/                                  strong
+  /\*[^*\s](?:[^*]*[^*\s])?\*/                 emphasis
+  /_[^_\s](?:[^_]*[^_\s])?_/                   emphasis
+  /~~[^~]+~~/                                  emphasis
+  # 高亮 `==a==`：三个以上的 `=` 不是标记，收尾的 `==` 之后不能紧跟 `=`。
+  /={3,}/                                      text
+  # 其中转义的 `\=` 与行内代码不结束高亮。
+  /==(?:[^=\\`\s]|\\.|`[^`]*`)(?:(?:[^=\\`]|\\.|`[^`]*`|=[^=\\`])*(?:[^=\\`\s]|\\.|`[^`]*`|=[^=\\`\s]))?==[^=]/   emphasis ahead 1
+  /==(?:[^=\\`\s]|\\.|`[^`]*`)(?:(?:[^=\\`]|\\.|`[^`]*`|=[^=\\`])*(?:[^=\\`\s]|\\.|`[^`]*`|=[^=\\`\s]))?==$/   emphasis
+  # 链接文字可以含一层方括号（`[![图](…)][ref]`），之后的地址或引用按字符串着色。
+  /!?\[(?:[^\[\]]|\[[^\[\]]*\])*\][(\[]/         link ahead 1 push link-target
+  /<!--/                                       comment push html-comment
+  /<[a-zA-Z][a-zA-Z0-9+.-]*:[^<>\s]*>/         link
+  /https?:\/\/[^\s<>()]*[^\s<>(),.;:!?'"]/     link
+  /<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t][^<>]*)?\/?>/   tag
+  # 单词作为整体跳过，词中的 `_` 不开始强调；空白、非 ASCII 文字与普通标点成段跳过。
+  /[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)*(?:[ \t]+[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)*)*_*/   text
+  /[ \t]+/                                     skip
+  /[^\x00-\x7f]+/                              text
+  /[,.;:?"'(){}\/+\-&%$^@#]+/                   text
+
+mode link-target eol-pop
+  /\((?:[^()]|\([^()]*\))*\)/                  string pop
+  /\[[^\]]*\]/                                 string pop
+
+mode link-definition eol-pop
+  /:[ \t]*/                                    text
+  /[^ \t]+/                                    string pop
+
+mode html-comment kind comment
+  /-->/                                        comment pop
+  /[^-]+/                                      comment
+
+mode table-row eol-pop base inline
+  /\|/                                         keyword
+
+# 引用标记与列表标记之后：可以再跟列表标记与任务框（`> - [x]`）；其他字符回到正文。
+mode item-start fallthrough eol-pop
+  /[ \t]+/                                     skip
+  /(?:[-*+]|[0-9]{1,9}[.)])[ \t]/              keyword ahead 1
+  /\[[ xX]\][ \t]/                             keyword ahead 1

@@ -1,0 +1,12 @@
+# Ignore
+language ignore
+name Ignore
+files .gitignore .dockerignore .npmignore .prettierignore .eslintignore .stylelintignore .hgignore .containerignore .gitattributes CODEOWNERS
+comment line "#"
+
+
+mode code
+  /(?:^|[ \t]+)#.*/   comment lead-space
+  @spaces
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word

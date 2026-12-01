@@ -1,0 +1,30 @@
+  1 | // Regex literal versus division.
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  2 | const re = /a\/b[/]+/gi, half = total / 2 / count;
+    | ^^^^^ keyword
+    |            ^^^^^^^^^^^^ string
+    |                                         ^ number
+  3 | const msg = `Hello ${user.name}, you have ${items.filter(i => i.ok).length} items`;
+    | ^^^^^ keyword
+    |             ^^^^^^^^^ string
+    |                               ^^^^^^^^^^^^^^ string
+    |                                                   ^^^^^^ function
+    |                                                                           ^^^^^^^^ string
+  4 | class Widget extends Base {
+    | ^^^^^ keyword
+    |       ^^^^^^ type
+    |              ^^^^^^^ keyword
+    |                      ^^^^ type
+  5 |   @observed value = 'single \' quote';
+    |   ^^^^^^^^^ decorator
+    |                     ^^^^^^^^ string
+    |                             ^^ escape
+    |                               ^^^^^^^ string
+  6 |   render() { return new Promise((resolve) => resolve(.5)); }
+    |   ^^^^^^ function
+    |              ^^^^^^ keyword
+    |                     ^^^ keyword
+    |                         ^^^^^^^ builtin
+    |                                              ^^^^^^^ function
+    |                                                      ^^ number
+  7 | }

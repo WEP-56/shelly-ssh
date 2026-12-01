@@ -1,0 +1,7 @@
+  1 | const id = <T,>(x: T): T => x;
+    | ^^^^^ keyword
+  2 | let cast = <string>value;
+    | ^^^ keyword
+    |             ^^^^^^ builtin
+  3 | const cmp = a < b;
+    | ^^^^^ keyword

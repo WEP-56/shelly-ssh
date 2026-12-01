@@ -1,0 +1,67 @@
+# PowerShell
+language powershell
+name PowerShell
+extensions ps1 psm1 psd1
+interpreters pwsh powershell
+comment line "#"
+comment block "<#" "#>"
+ignore-case
+name-chars "-"
+name-sigils "$"
+indent-after "{(["
+editor single-quotes
+
+keywords keyword
+  begin break catch class continue data define do dynamicparam else elseif end enum exit filter
+  finally for foreach from function hidden if in param process return static switch throw trap
+  try until using var while workflow
+role word before ( -> function
+
+mode code
+  @spaces
+  /<#/   comment push block-comment0
+  /#.*/   comment
+  /@"/   string push block-string0
+  /@'/   string push block-string1 delim "" "'@"
+  /"/   string push double
+  /'/   string push single
+  /`./   text
+  @variables-dollar
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode block-comment0 kind comment
+  /#>/   comment pop
+  /[^#<]+/   comment
+
+mode block-string0 kind string
+  /\$\(/   string push interpolation
+  @string-variables-dollar
+  /"@/   string pop
+  /[^"$]+/   string
+
+mode block-string1 kind string until-delim
+
+mode double kind string eol-pop
+  /""/   string
+  /\$\(/   string push interpolation
+  @string-variables-dollar
+  /`(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"$`]+/   string
+
+mode single kind string eol-pop
+  /''/   string
+  /'/   string pop
+  /[^']+/   string
+
+mode interpolation base code
+  /#/   text
+  /\(/   text push interpolation-group
+  /\)/   string pop
+
+mode interpolation-group base code
+  /#/   text
+  /\(/   text push interpolation-group
+  /\)/   text pop

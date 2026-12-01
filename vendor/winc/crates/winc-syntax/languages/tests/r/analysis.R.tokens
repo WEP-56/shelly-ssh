@@ -1,0 +1,14 @@
+  1 | # comment
+    | ^^^^^^^^^ comment
+  2 | x <- c(1, 2.5, 3)
+    |      ^ builtin
+    |        ^ number
+    |           ^^^ number
+    |                ^ number
+  3 | f <- function(n) { paste("value", n) }
+    |      ^^^^^^^^ keyword
+    |                    ^^^^^ builtin
+    |                          ^^^^^^^ string
+  4 | `odd name` <- TRUE
+    | ^^^^^^^^^^ string
+    |               ^^^^ builtin

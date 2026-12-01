@@ -1,0 +1,14 @@
+  1 | % comment
+    | ^^^^^^^^^ comment
+  2 | \documentclass{article}
+    | ^^^^^^^^^^^^^^ keyword
+  3 | \begin{document}
+    | ^^^^^^ keyword
+  4 | Inline $x^2$ and display $$y = mx$$ and \(z\).
+    |        ^^^^^ string
+    |                          ^^^^^^^^^^ string
+    |                                         ^^^^^ string
+  5 | \[ a + b \]
+    | ^^^^^^^^^^^ string
+  6 | \end{document}
+    | ^^^^ keyword

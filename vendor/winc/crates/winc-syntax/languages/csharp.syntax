@@ -1,0 +1,102 @@
+# C#
+language csharp
+name C#
+table dense
+extensions cs csx
+comment line "//"
+comment block "/*" "*/"
+indent-after "{(["
+editor triple-quotes
+
+keywords keyword
+  abstract as base break case catch checked class const continue default delegate do else enum
+  event explicit extern finally fixed for foreach goto if implicit in interface internal is lock
+  namespace new operator out override params private protected public readonly ref return sealed
+  sizeof stackalloc static struct switch this throw try typeof unchecked unsafe using virtual
+  volatile while async await var dynamic get set init yield where when record required nameof
+  partial with and or not
+keywords builtin
+  true false null bool byte sbyte char decimal double float int uint long ulong short ushort
+  object string void nint nuint
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @c-directives
+  @spaces
+  /\/\*/   comment push block-comment0
+  /\/\/.*/   comment
+  /\$@"/   string push block-string0 delim "" "\""
+  /@\$"/   string push block-string1 delim "" "\""
+  /@"/   string push block-string2 delim "" "\""
+  /\$"""/   string lead 1 push interp-triple-double
+  /\$\$"""/   string lead 2 push interp-triple-double
+  /"""/   string push triple-double
+  /'''/   string push triple-single
+  /\$"/   string lead 1 push interp-double
+  /\$\$"/   string lead 2 push interp-double
+  /"/   string push double
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode directive-name fallthrough eol-pop
+  @spaces
+  /[A-Za-z0-9_]+/   function pop
+
+mode include-path fallthrough eol-pop
+  @spaces
+  /<[^>]*>/   string pop
+
+mode block-comment0 kind comment
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode block-string0 kind string until-delim
+
+mode block-string1 kind string until-delim
+
+mode block-string2 kind string until-delim
+
+mode interp-triple-double kind string
+  /""""""/   string
+  /\{\{/   string
+  /\{/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"\\{]+/   string
+
+mode triple-double kind string
+  /""""""/   string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"\\]+/   string
+
+mode triple-single kind string
+  /''''''/   string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'''/   string pop
+  /[^'\\]+/   string
+
+mode interp-double kind string eol-pop
+  /""/   string
+  /\{\{/   string
+  /\{/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\{]+/   string
+
+mode double kind string eol-pop
+  /""/   string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\]+/   string
+
+mode interpolation base code
+  /\{/   text push interpolation-group
+  /\}/   string pop
+
+mode interpolation-group base code
+  /\{/   text push interpolation-group
+  /\}/   text pop

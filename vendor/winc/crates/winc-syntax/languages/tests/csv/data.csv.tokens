@@ -1,0 +1,2 @@
+  1 | name,count,"quoted, value"
+  2 | winc,1,"a ""b"" c"

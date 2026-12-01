@@ -1,0 +1,33 @@
+# Clojure
+language clojure
+name Clojure
+extensions clj cljs cljc edn bb
+interpreters clojure bb
+comment line ";"
+name-chars "-*!?<>=+"
+indent-unit "  "
+
+keywords keyword
+  def defn defmacro defmulti defmethod defprotocol defrecord deftype defonce fn let letfn loop
+  recur if when cond condp case do doseq dotimes for while try catch finally throw ns require
+  import use quote var new and or not
+keywords builtin
+  true false nil
+role word before ( -> function
+
+mode code
+  @spaces
+  /;.*/   comment
+  /"/   string push double
+  /::/   text
+  /\B:[A-Za-z_][A-Za-z0-9_\-]*[?!]?/   variable
+  /\B:[-+*\/%<!~`^&|][-+*\/%<>=!~`\[\]^&|]*/   variable
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode double kind string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\]+/   string

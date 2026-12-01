@@ -1,0 +1,106 @@
+# CSS：`名字:` 开始的是声明，其余是选择器，`{` 进入声明块。
+# 声明的值到 `;` 为止，可以跨行；`}` 同时结束值与块。`@` 规则的前导部分按值着色。
+language css
+name CSS
+table dense
+extensions css
+comment block "/*" "*/"
+name-chars "-"
+name-sigils "-"
+indent-after "{"
+indent-unit "  "
+editor single-quotes names-in-strings
+
+keywords keyword
+  important from to and not only or
+role word before ( -> function
+
+# 顶层与声明块相同：单独分析的一段声明（片段、行首状态未知的行）同样按声明着色。
+mode code base block
+
+# 声明块。名字之后的 `:` 与值之间有空白、值以 `;` 或 `}` 结束，或冒号之后到行尾都不是 `,`、
+# `{` 时，是声明（`a:hover {`、`a:focus,` 是选择器）。
+mode block
+  @spaces
+  @css-comments
+  @at-rules
+  /-?-?[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff-]*/   property push value ahead /[ \t]*:(?:[ \t]|$|[^;{}\n]*(?:[;}]|[^,{;}\s][ \t]*$))/
+  /\{/                                         text push block
+  /\}/                                         text pop
+  @selectors
+
+# 声明的值；`{`、`}` 不属于值，退回声明块处理。
+mode value fallthrough
+  @spaces
+  @css-comments
+  @values
+  /;/                                          text pop
+  /[^;{}\x80-\xff \t"'#.!\/A-Za-z0-9_$@-]+/      text      # 连续的标点
+  /[^;{}\x80-\xff]/                            text
+
+# `@` 规则的前导部分：`{` 开始规则的块，`;` 结束规则。
+mode prelude fallthrough base value
+  /\{/                                         text switch block
+
+# `&` 之后紧跟的后缀（`&-item`）是类名的一部分。
+mode parent-suffix fallthrough eol-pop
+  /[A-Za-z0-9_\x80-\xff-]+/                     attribute pop
+
+mode attribute-selector eol-pop
+  @strings
+  /\]/                                         text pop
+  /[^\]"']+/                                   text
+
+mode url eol-pop
+  @strings
+  /\)/                                         text pop
+  /[^)"']+/                                    text
+
+mode double kind string eol-pop
+  /[^"\\]+/                                    string
+  @escapes
+  /"/                                          string pop
+
+mode single kind string eol-pop
+  /[^'\\]+/                                    string
+  @escapes
+  /'/                                          string pop
+
+mode block-comment kind comment
+  @c-block-comment
+
+fragment css-comments
+  /\/\*/                                       comment push block-comment
+
+fragment at-rules
+  /@[A-Za-z_-][A-Za-z0-9_-]*/                  decorator push prelude
+
+# 选择器：类名与 id、伪类与伪元素、父选择器 `&`、属性选择器，其余的名字是元素名。
+fragment selectors
+  /[.#](?:-?[A-Za-z_\x80-\xff]|\\.)(?:[A-Za-z0-9_\x80-\xff-]|\\.)*/   attribute
+  /\\./                                         text      # 转义的字符（`.lg\:p-2`）
+  /::?[A-Za-z0-9_\x80-\xff-]*/                 builtin
+  /&/                                          keyword push parent-suffix
+  @strings
+  /\[/                                         text push attribute-selector
+  @code-numbers
+  /-?-?[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff-]*/   word else tag
+  /[,>+~*()=|^]+/                              text      # 组合符与标点
+
+fragment strings
+  /"/                                          string push double
+  /'/                                          string push single
+
+# 转义：`\` 之后的十六进制码点（`\201C`）或一个字符。
+fragment escapes
+  /\\(?:[0-9a-fA-F]{1,6}|.|$)/                  escape
+
+# 值：字符串、`url(…)`、十六进制颜色（3、4、6、8 位）、数字与单位、名字。
+fragment values
+  @strings
+  /(?i:url)\(/                                 function ahead 1 push url
+  /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})/   number ahead /[^A-Za-z0-9_\x80-\xff-]|$/
+  /#[A-Za-z0-9_\x80-\xff-]*/                   text
+  @code-numbers
+  /\.[0-9][0-9A-Za-z_]*/                       number
+  /-?-?[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff-]*/   word

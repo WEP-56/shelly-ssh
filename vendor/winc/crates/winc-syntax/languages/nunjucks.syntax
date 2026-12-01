@@ -1,0 +1,14 @@
+# Nunjucks 模板：模板标签与 Liquid 相同，`{# … #}` 是注释。
+language nunjucks
+name Nunjucks
+extends liquid
+extensions njk nunjucks
+comment block "{#" "#}"
+comment block "<!--" "-->"
+
+mode hash-comment kind comment
+  /#\}/                                        comment pop
+  /[^#]+/                                      comment
+
+fragment template-comments
+  /\{#/                                        comment push hash-comment

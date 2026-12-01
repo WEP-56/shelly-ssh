@@ -1,0 +1,8 @@
+[package]
+name = "winc" # comment
+version = "0.2.0"
+literal = 'C:\dir\'
+multi = """
+two lines"""
+[[bin]]
+path = "src/main.rs"

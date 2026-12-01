@@ -1,0 +1,18 @@
+  1 | @Entry
+    | ^^^^^^ decorator
+  2 | @Component
+    | ^^^^^^^^^^ decorator
+  3 | struct Index {
+    | ^^^^^^ keyword
+    |        ^^^^^ type
+  4 |   @State message: string = 'Hello'
+    |   ^^^^^^ decorator
+    |                   ^^^^^^ builtin
+    |                            ^^^^^^^ string
+  5 |   build() { Text(this.message).fontSize(50) }
+    |   ^^^^^ function
+    |             ^^^^ type
+    |                  ^^^^ keyword
+    |                                ^^^^^^^^ function
+    |                                         ^^ number
+  6 | }

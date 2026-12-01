@@ -210,3 +210,10 @@ files-copy-path = 复制完整路径
 host-sftp-sudo = 使用 sudo 访问 SFTP 文件（重连后生效）
 
 files-export = 另存到本地
+
+editor-find = 查找文本
+editor-find-next = 下一处
+editor-find-prev = 上一处
+editor-replace = 替换
+editor-replace-all = 全部替换
+editor-replaced = 已替换 { $count } 处

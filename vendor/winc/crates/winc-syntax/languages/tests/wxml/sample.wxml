@@ -1,0 +1,2 @@
+<view wx:if="{{a}}">{{ msg }}</view>
+<wxs module="m">var f = function(a) { return a; };</wxs>

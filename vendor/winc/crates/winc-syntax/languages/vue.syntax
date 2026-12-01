@@ -1,0 +1,5 @@
+# Vue 单文件组件：按 HTML 着色，`<script>` 的内容按 TypeScript、`<style>` 的内容按 SCSS。
+language vue
+name Vue
+extends html
+extensions vue

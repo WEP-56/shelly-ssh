@@ -1,0 +1,12 @@
+# Astro 组件：按 HTML 着色；第一行是 `---` 时，到下一个独占一行的 `---` 之间是 TypeScript（多行
+# 字符串与块注释中的 `---` 不算）。
+language astro
+name Astro
+extends html
+extensions astro
+first-line frontmatter
+
+mode text
+
+mode frontmatter fallthrough eol-pop
+  /---[ \t]*$/                                 decorator embed typescript delim "" "---" delim-line delim-code

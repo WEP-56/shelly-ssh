@@ -1,0 +1,18 @@
+  1 | #import <Foundation/Foundation.h>
+    | ^^^^^^^ decorator
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^ string
+  2 | #include <vector>
+    | ^^^^^^^^ decorator
+    |          ^^^^^^^^ string
+  3 | std::vector<int> values = {1, 2};
+    | ^^^ builtin
+    |             ^^^ builtin
+    |                            ^ number
+    |                               ^ number
+  4 | @implementation Bridge
+    | ^^^^^^^^^^^^^^^ decorator
+  5 | - (NSString *)describe { return @"x"; }
+    |                          ^^^^^^ keyword
+    |                                  ^^^ string
+  6 | @end
+    | ^^^^ decorator

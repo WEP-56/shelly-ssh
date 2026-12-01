@@ -1,0 +1,28 @@
+  1 | const Item = ({ label }: { label: string }) => <li className="item">{label} isn't "quoted"</li>;
+    | ^^^^^ keyword
+    |       ^^^^ type
+    |                                   ^^^^^^ builtin
+    |                                                 ^^ tag
+    |                                                    ^^^^^^^^^ attribute
+    |                                                              ^^^^^^ string
+    |                                                                                             ^^ tag
+  2 | export function List<T>(props: { items: T[] }) {
+    | ^^^^^^ keyword
+    |        ^^^^^^^^ keyword
+    |                 ^^^^ type
+  3 |   return (
+    |   ^^^^^^ keyword
+  4 |     <ul>
+    |      ^^ tag
+  5 |       {props.items.map((x) => <Item label={String(x)} />)}
+    |                    ^^^ function
+    |                                ^^^^ tag
+    |                                     ^^^^^ attribute
+    |                                            ^^^^^^ type
+  6 |     </ul>
+    |       ^^ tag
+  7 |   );
+  8 | }
+  9 | const shift = a << 2 <= b;
+    | ^^^^^ keyword
+    |                    ^ number

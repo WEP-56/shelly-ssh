@@ -1,0 +1,18 @@
+  1 | {# comment #}
+    | ^^^^^^^^^^^^^ comment
+  2 | {% for i in items %}{{ i.name | title }}{% endfor %}
+    | ^^ decorator
+    |    ^^^ keyword
+    |          ^^ keyword
+    |                   ^^ decorator
+    |                     ^^ decorator
+    |                                 ^^^^^ function
+    |                                       ^^ decorator
+    |                                         ^^ decorator
+    |                                            ^^^^^^ keyword
+    |                                                   ^^ decorator
+  3 | {% set x = true %}
+    | ^^ decorator
+    |    ^^^ keyword
+    |            ^^^^ builtin
+    |                 ^^ decorator

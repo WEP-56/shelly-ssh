@@ -1,0 +1,16 @@
+  1 | # comment
+    | ^^^^^^^^^ comment
+  2 | set -l name 'it\'s'
+    | ^^^ builtin
+    |             ^^^ string
+    |                ^^ escape
+    |                  ^^ string
+  3 | function greet
+    | ^^^^^^^^ keyword
+  4 |     echo "Hello, $name"
+    |     ^^^^ builtin
+    |          ^^^^^^^^ string
+    |                  ^^^^^ variable
+    |                       ^ string
+  5 | end
+    | ^^^ keyword

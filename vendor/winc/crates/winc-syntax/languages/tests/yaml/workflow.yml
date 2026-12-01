@@ -1,0 +1,11 @@
+# comment
+name: CI
+on: [push]
+jobs:
+  build:
+    steps:
+      - run: |
+          cargo build
+          cargo test
+      - name: 'it''s quoted'
+        with: { key: value }

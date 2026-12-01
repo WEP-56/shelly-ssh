@@ -1,0 +1,35 @@
+  1 | // comment
+    | ^^^^^^^^^^ comment
+  2 | $base: #333 !default;
+    | ^^^^^ property
+    |        ^^^^ number
+  3 | @mixin m($a: 10px) { width: $a; }
+    | ^^^^^^ decorator
+    |        ^ function
+    |          ^^ variable
+    |              ^^^^ number
+    |                      ^^^^^ property
+    |                             ^^ variable
+  4 | .btn {
+    | ^^^^ attribute
+  5 |   &:hover { color: darken($base, 10%); }
+    |   ^ keyword
+    |    ^^^^^^ builtin
+    |             ^^^^^ property
+    |                    ^^^^^^ function
+    |                           ^^^^^ variable
+    |                                  ^^ number
+  6 |   .icon { @include m(5px); }
+    |   ^^^^^ attribute
+    |           ^^^^^^^^ decorator
+    |                    ^ function
+    |                      ^^^ number
+  7 |   #{$prop}-top: 1px;
+    |   ^^^^^^^^^^^^ property
+    |                 ^^^ number
+  8 |   a:not(.b) { x: y }
+    |   ^ tag
+    |    ^^^^ builtin
+    |         ^^ attribute
+    |               ^ property
+  9 | }

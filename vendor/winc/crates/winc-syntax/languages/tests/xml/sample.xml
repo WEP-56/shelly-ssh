@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "x.dtd">
+<root xmlns:a="u"><a:b x='1'>t &amp; <![CDATA[ x ]]></a:b><!-- c --></root>
+<script>var a = 1;</script>

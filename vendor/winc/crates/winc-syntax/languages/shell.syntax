@@ -1,0 +1,100 @@
+# Shell（POSIX sh、Bash、Zsh）
+language shell
+name Shell
+table dense
+extensions sh bash zsh ksh ash
+files .bashrc .bash_profile .bash_aliases .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout
+files .profile .envrc PKGBUILD APKBUILD
+interpreters sh bash zsh ksh dash ash mksh
+comment line "#"
+indent-after "{"
+editor single-quotes backticks
+
+keywords keyword
+  if then else elif fi for while until do done case esac in select function return break
+  continue local export declare readonly typeset time coproc
+keywords builtin
+  echo printf read cd pwd set unset source eval exec exit shift trap test alias unalias wait
+  getopts umask ulimit type hash let true false
+
+role word before ( -> function
+
+mode code
+  # `#` 只在行首或空白之后开始注释（`$#`、`a#b` 不是注释）。
+  /(?:^|[ \t]+)#.*/                            comment lead-space
+  @spaces
+  # here 文档：内容从下一行开始；带引号的结束标记不展开变量，`<<-` 的结束行可以缩进。
+  /<<-[ \t]*'[A-Za-z_][A-Za-z0-9_]*'/          keyword push heredoc-literal-indented next-line delim "<-' \t" "$"
+  /<<-[ \t]*"[A-Za-z_][A-Za-z0-9_]*"/          keyword push heredoc-literal-indented next-line delim "<-\" \t" "$"
+  /<<-[ \t]*[A-Za-z_][A-Za-z0-9_]*/            keyword push heredoc-indented next-line delim "<- \t" "$"
+  /<<[ \t]*'[A-Za-z_][A-Za-z0-9_]*'/           keyword push heredoc-literal next-line delim "<' \t" "$"
+  /<<[ \t]*"[A-Za-z_][A-Za-z0-9_]*"/           keyword push heredoc-literal next-line delim "<\" \t" "$"
+  /<<[ \t]*[A-Za-z_][A-Za-z0-9_]*/             keyword push heredoc next-line delim "< \t" "$"
+  /'/                                          string push single
+  /"/                                          string push double
+  /`/                                          string push backtick
+  # 算术展开与算术命令中的 `<<` 是左移，不开始 here 文档。
+  /\$\(\(/                                     text ahead 1 push arithmetic
+  /\(\(/                                       text ahead 1 push arithmetic
+  /\$\(/                                       text push substitution
+  @variables
+  /\\./                                        text      # 转义的字符（`\"` 不开始字符串）
+  @code-numbers
+  /[A-Za-z_][A-Za-z0-9_-]*/                    word
+
+fragment variables
+  /\$\{/                                       variable push parameter
+  /\$[A-Za-z_][A-Za-z0-9_]*/                   variable
+  /\$[0-9#?$!@*-]/                             variable
+
+# `${…}` 中嵌套的引号与花括号不提前结束变量。
+mode parameter kind variable
+  /\{/                                         variable open
+  /\}/                                         variable close
+  /[^{}]+/                                     variable
+
+mode arithmetic
+  /\(/                                         text open
+  /\)/                                         text close
+  @variables
+  /[0-9]+\b/                                   number
+  /[A-Za-z_][A-Za-z0-9_]*/                     text
+
+# `$(…)` 中的代码；配对的 `)` 回到外层。
+mode substitution base code
+  /\(/                                         text open
+  /\)/                                         text close
+
+# 单引号内的字符全部按字面处理，可以跨行。
+mode single kind string
+  /[^']+/                                      string
+  /'/                                          string pop
+
+# 双引号内展开变量与命令替换，可以跨行。
+mode double kind string
+  /[^"\\$`]+/                                  string
+  /\\./                                        escape
+  /\$\(/                                       string push string-substitution
+  @variables
+  /`[^`]*`/                                    string
+  /"/                                          string pop
+
+mode string-substitution base code
+  /\(/                                         text open
+  /\)/                                         string close
+
+mode backtick kind string
+  /[^`\\]+/                                    string
+  /\\./                                        string
+  /`/                                          string pop
+
+mode heredoc kind string close keyword until-delim line
+  @variables
+  /\$\(/                                       string push string-substitution
+  /[^$]+/                                      string
+
+mode heredoc-indented kind string close keyword until-delim line indent base heredoc
+
+mode heredoc-literal kind string close keyword until-delim line
+
+mode heredoc-literal-indented kind string close keyword until-delim line indent

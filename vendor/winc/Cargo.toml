@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+default-members = ["crates/*"]
+[workspace.package]
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+repository = "https://github.com/DEEIX-AI/Winc"
+homepage = "https://winc.si"
+[workspace.dependencies]
+winc-core = { path = "crates/winc-core" }
+winc-emoji = { path = "crates/winc-emoji" }
+winc-syntax = { path = "crates/winc-syntax" }
+ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+regex-automata = { version = "0.4.18", default-features = false, features = ["std", "dfa-search"] }
+miniz_oxide = "0.9.1"
+memchr = "2"
+[workspace.lints.rust]
+unsafe_code = "forbid"

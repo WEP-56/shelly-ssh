@@ -1,0 +1,40 @@
+  1 | // A Typst document
+    | ^^^^^^^^^^^^^^^^^^^ comment
+  2 | #let title = "Paper"
+    | ^ keyword
+    |  ^^^ keyword
+    |      ^^^^^ variable
+    |              ^^^^^^^ string
+  3 | #set text(size: 11pt, font: "New Computer Modern")
+    | ^ keyword
+    |  ^^^ keyword
+    |      ^^^^ variable
+    |                 ^^^^ number
+    |                             ^^^^^^^^^^^^^^^^^^^^^ string
+  4 | = Introduction
+    | ^^^^^^^^^^^^^^ heading
+  5 | This is *strong* and _emphasis_ with $x^2 + y^2 = r^2$ and a label <intro>.
+    |         ^^^^^^^^ strong
+    |                      ^^^^^^^^^^ emphasis
+    |                                      ^^^^^^^^^^^^^^^^^ string
+    |                                                                    ^^^^^^^ variable
+  6 | #figure(
+    | ^ keyword
+  7 |   table(columns: (1fr, auto), [*A*], [$a$: edge]),
+    |                   ^^^ number
+    |                        ^^^^ builtin
+    |                                ^^^ strong
+    |                                       ^^^ string
+  8 |   caption: [Results],
+  9 | ) <tab>
+    |   ^^^^^ variable
+ 10 | See @tab and #link("https://typst.app")[the site].
+    |     ^^^^ variable
+    |              ^ keyword
+    |                    ^^^^^^^^^^^^^^^^^^^ string
+ 11 | #if x > 0 { "positive" } else [non-positive]
+    | ^ keyword
+    |  ^^ keyword
+    |         ^ number
+    |             ^^^^^^^^^^ string
+    |                          ^^^^ keyword

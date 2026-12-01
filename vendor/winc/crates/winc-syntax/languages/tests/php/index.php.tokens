@@ -1,0 +1,31 @@
+  1 | <?php
+    |   ^^^ keyword
+  2 | #[Attribute]
+    | ^^^^^^^^^^^ decorator
+  3 | class User {
+    | ^^^^^ keyword
+    |       ^^^^ type
+  4 |     public function show($id): string {
+    |     ^^^^^^ keyword
+    |            ^^^^^^^^ keyword
+    |                     ^^^^ function
+    |                          ^^^ variable
+    |                                ^^^^^^ builtin
+  5 |         $name = "User {$id} and $id";   // comment
+    |         ^^^^^ variable
+    |                 ^^^^^^^ string
+    |                        ^^^ variable
+    |                           ^^^^^^ string
+    |                                 ^^^ variable
+    |                                    ^ string
+    |                                         ^^^^^^^^^^ comment
+  6 |         return <<<EOT
+    |         ^^^^^^ keyword
+    |                ^^^^^^ keyword
+  7 |         Value: $name
+    | ^^^^^^^^^^^^^^^ string
+    |                ^^^^^ variable
+  8 |         EOT;
+    |         ^^^ keyword
+  9 |     }
+ 10 | }

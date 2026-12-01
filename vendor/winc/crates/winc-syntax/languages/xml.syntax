@@ -1,0 +1,9 @@
+# XML：与 HTML 相同，但 `<script>`、`<style>` 是普通元素，内容不按其他语言着色。
+language xml
+name XML
+extends html
+extensions xml plist xsd xsl xslt xaml axaml csproj fsproj vbproj vcxproj props targets nuspec
+extensions resx storyboard xib xcscheme wsdl rss atom kml
+
+mode text
+  /<[A-Za-z_][A-Za-z0-9:._-]*/                 tag lead 1 push tag

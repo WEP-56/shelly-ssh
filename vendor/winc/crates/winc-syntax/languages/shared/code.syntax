@@ -1,0 +1,77 @@
+# 代码类语言共用的片段：数字、预处理指令、变量与 here 文档。
+
+# 数字：整数部分连同进制前缀、类型后缀和指数（`0x1F`、`10u8`、`1e9`），点之后紧跟数字时含
+# 小数部分。还有更多「点 + 数字」的是版本号或地址（`1.4.1`、`127.0.0.1`），不是数字。
+fragment code-numbers
+  /@[0-9][0-9A-Za-z_.]*/                             text      # `@` 之后的数字（包的版本、字面量）
+  /[0-9][0-9A-Za-z_]*(?:\.[0-9][0-9A-Za-z_]*){2,}/   text
+  /[0-9][0-9A-Za-z_]*(?:\.[0-9][0-9A-Za-z_]*)?/      number
+
+# 行首的预处理指令：指令本身按装饰器着色，`#define` 之后的宏名按函数名着色，`#include <…>`
+# 的尖括号部分按字符串着色；不认识的指令（`#pragma`、`#region`）整行按装饰器着色。
+# 引用的语言需要定义 `directive-name` 与 `include-path` 两个模式（见 `c-directive-modes`）。
+fragment c-directives
+  /^[ \t]*#[ \t]*(?:define|undef)\b/          decorator lead-space push directive-name
+  /^[ \t]*#[ \t]*(?:include|include_next|import)\b/   decorator lead-space push include-path
+  /^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif|elifdef|elifndef|elseif|else|endif)\b/   decorator lead-space
+  /^[ \t]*#(?:[^"#\[\n].*)?$/                 decorator lead-space
+
+# 以 `$` 开头的变量：`$name`、`${name}`、`$env:PATH`、`$ENV{X}`。
+fragment variables-dollar
+  /\$\{[^}]*\}/                               variable
+  /\$[A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z_][A-Za-z0-9_]*)?(?:\{[^}]*\})?/   variable
+
+# 字符串中的变量，写法与代码中相同。
+fragment string-variables-dollar
+  @variables-dollar
+
+# 字符串中只按名字识别的 `$name`（`${…}` 是插值）。
+fragment string-variables-instrings
+  /\$[A-Za-z_][A-Za-z0-9_]*/                  variable
+
+# Ruby 的实例变量、类变量与全局变量，以及特殊全局变量（`$!`、`$1`）。
+fragment variables-ruby
+  /@@[A-Za-z_][A-Za-z0-9_]*/                  variable
+  /[@$][A-Za-z_][A-Za-z0-9_]*/                variable
+  /\$[0-9!@~&`'+\/\;,.<>_*$?:"]/             variable
+
+fragment string-variables-ruby
+  @variables-ruby
+
+# 批处理的变量：`%VAR%`、`!VAR!`、`for` 的循环变量 `%%i`、参数 `%1`、`%*`、`%~dp0`。
+fragment variables-batch
+  /%%[A-Za-z]/                                variable
+  /%[0-9*]/                                   variable
+  /%~[A-Za-z0-9]*/                            variable
+  /%[^\s%]+%/                                 variable
+  /![^\s!]+!/                                 variable
+
+fragment string-variables-batch
+  @variables-batch
+
+# Make 的变量引用：`$(VAR)`、`${VAR}`、替换引用 `$(SRC:.c=.o)`、函数调用 `$(call f,x)` 的函数名、
+# 传给 shell 的 `$$HOME`，以及自动变量 `$@`、`$<`。
+fragment variables-make
+  /\$[({][^\s(){}$:,]+[)}]/                   variable
+  /\$[({][^\s(){}$:,]+:[^)}]*[)}]/            variable
+  /\$[({][^\s(){}$:,]+[ \t]/                  function ahead 1
+  /\$\$\{[^}]*\}/                             variable
+  /\$\$[A-Za-z_][A-Za-z0-9_]*/                variable
+  /\$[A-Za-z0-9@<^*?+|%]/                     variable
+
+fragment string-variables-make
+  @variables-make
+
+# here 文档（Ruby、Perl、HCL）：`<<~EOS`、`<<-EOS` 的结束行可以缩进，带引号的结束标记不展开变量。
+fragment heredocs-compact
+  /<<[-~]'[^'\n]+'/                          keyword push heredoc-literal-indented next-line delim "<-~'" "$"
+  /<<[-~]"[^"\n]+"/                          keyword push heredoc-indented next-line delim "<-~\"" "$"
+  /<<[-~][A-Za-z_][A-Za-z0-9_]*/              keyword push heredoc-indented next-line delim "<-~" "$"
+  /<<'[^'\n]+'/                              keyword push heredoc-literal next-line delim "<'" "$"
+  /<<"[^"\n]+"/                              keyword push heredoc next-line delim "<\"" "$"
+  /<<[A-Za-z_][A-Za-z0-9_]*/                  keyword push heredoc next-line delim "<" "$"
+
+# PHP 的 heredoc 与 nowdoc：结束标记可以缩进，之后可以紧跟 `;`、`,`、`)`。
+fragment heredocs-php
+  /<<<[ \t]*'[A-Za-z_][A-Za-z0-9_]*'/         keyword push heredoc-literal next-line delim "<' \t" "$"
+  /<<<[ \t]*"?[A-Za-z_][A-Za-z0-9_]*"?/       keyword push heredoc next-line delim "<\" \t" "$"

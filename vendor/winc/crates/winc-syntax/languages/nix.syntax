@@ -1,0 +1,55 @@
+# Nix
+language nix
+name Nix
+extensions nix
+comment line "#"
+comment block "/*" "*/"
+name-chars "'-"
+indent-after "{(["
+indent-unit "  "
+
+keywords keyword
+  let in with rec inherit if then else assert or
+keywords builtin
+  true false null import builtins throw abort map toString derivation
+role word before ( -> function
+
+mode code
+  @spaces
+  /\/\*/   comment push block-comment0
+  /#.*/   comment
+  /''/   string push block-string0
+  /"/   string push double
+  /\/\//   text
+  /\.{0,2}\/[A-Za-z0-9_+.\-\/]*|[A-Za-z0-9_+.\-]+\/[A-Za-z0-9_+.\-\/]*/   text
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff']*/   word
+
+mode block-comment0 kind comment
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode block-string0 kind string
+  /''['$]/   escape
+  /''\\(?:.|$)/   escape
+  /\$\$/   string
+  /\$\{/   string push interpolation
+  /''/   string pop
+  /[^$']+/   string
+
+mode double kind string
+  /\$\$/   string
+  /\$\{/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"$\\]+/   string
+
+mode interpolation base code
+  /\{/   text push interpolation-group
+  /\}/   string pop
+
+mode interpolation-group base code
+  /\{/   text push interpolation-group
+  /\}/   text pop

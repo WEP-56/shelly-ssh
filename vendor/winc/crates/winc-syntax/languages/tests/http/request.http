@@ -1,0 +1,5 @@
+# comment
+GET https://example.com/api?id={{id}}
+Authorization: Bearer {{token}}
+
+{"name": "winc"}

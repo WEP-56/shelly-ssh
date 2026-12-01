@@ -1,0 +1,80 @@
+# 日志：每行独立分析，为时间戳、级别、地址、链接、路径、字符串、键、数字、异常和调用栈着色，
+# 其余文字不着色。
+language log
+table sparse
+name Log
+extensions log
+
+keywords comment
+  TRACE VERBOSE
+keywords builtin
+  DEBUG
+keywords inserted
+  INFO NOTICE
+keywords warning
+  WARN WARNING
+keywords deleted
+  ERROR ERR FATAL CRITICAL CRIT SEVERE PANIC ALERT EMERG
+
+mode text
+  # 调用栈的一行：缩进之后以 `at ` 开头，其后带包名的函数名单独着色。
+  /^[ \t]+at\b/                                keyword lead-space push frame
+  @log-tokens
+
+fragment log-tokens
+  # 时间戳：`2026-11-16T10:42:31.123Z`、`16/Nov/2026:10:42:33 +0000`、`Nov 16 10:42:33`、`10:42:31`。
+  /[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T _][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-](?:[0-9]{4}|[0-9]{2})(?::[0-9]{2})?)?)?\b/   comment
+  /[0-9]{4}\/[0-9]{2}\/[0-9]{2}(?:[T _][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-](?:[0-9]{4}|[0-9]{2})(?::[0-9]{2})?)?)?\b/   comment
+  /[0-9]{2}\/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\/[0-9]{4}:[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-](?:[0-9]{4}|[0-9]{2})(?::[0-9]{2})?)?(?: (?:Z|[+-](?:[0-9]{4}|[0-9]{2})(?::[0-9]{2})?))?\b/   comment
+  /(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-](?:[0-9]{4}|[0-9]{2})(?::[0-9]{2})?)?\b/       comment
+  /[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-](?:[0-9]{4}|[0-9]{2})(?::[0-9]{2})?)?\b/                                comment
+  # UUID、IP 地址（可带端口或前缀长度），更长的点分数字是版本号。
+  /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/   number
+  /[0-9]+(?:\.[0-9]+){4,}/                    text
+  /(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}(?:[:\/][0-9]+)?\b/   number
+  # 链接、盘符路径和以 `/`、`./`、`../`、`~/` 开头的路径（可带 `:行:列`）；`</`、`//` 不是路径。
+  /<\/|\/\//                                    text
+  /[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s"'<>`]*[^\s"'<>`.,;:!?)\]}]/   link
+  /[A-Za-z]:[\\\/][A-Za-z0-9_][A-Za-z0-9_\-.\/\\~+@%\x80-\xff]*[A-Za-z0-9_\-\/\\~+@%\x80-\xff](?::[0-9]+){0,2}/   link
+  /\B(?:\.{1,2}|~)?\/[A-Za-z0-9_.~][A-Za-z0-9_\-.\/\\~+@%\x80-\xff]*[A-Za-z0-9_\-\/\\~+@%\x80-\xff](?::[0-9]+){0,2}/   link
+  /\B(?:\.{1,2}|~)?\/[A-Za-z0-9_~]/       link
+  # 字符串；紧跟在单词之后、或收尾之后紧接单词的单引号是撇号。
+  /"(?:[^"\\]|\\.)+"/                          string
+  /\B'(?:[^'\\]|\\.)+?'(?:\B|$)/                string
+  # 数字：`42`、`1.5`、`0x1f`、`1532ms`、`99%`；紧跟在 `.` 之后的数字不算。
+  /\.[0-9]+/                                   text
+  /0[xX][0-9a-fA-F]+\b/                         number
+  /[0-9]+(?:\.[0-9]+)*(?:%|(?i:ns|us|µs|ms|s|m|h|d|b|kb|mb|gb|tb|kib|mib|gib|tib|hz|khz|mhz)\b|\b)/   number
+  # 异常与错误的名字，以及 `Caused by:`、`Traceback`、`panic:`、`panicked at`。
+  /(?:[A-Za-z_][A-Za-z0-9_]*[.$])*(?:[A-Z][A-Za-z0-9_]*(?:Exception|Error)|Exception)\b/   type
+  /Caused by/                                  keyword ahead /:/
+  /Traceback/                                  keyword ahead / \(most recent call last\)/
+  /panic/                                      keyword ahead /:/
+  /panicked/                                   keyword ahead / at /
+  # 级别：全大写的在任何位置识别，其他大小写只在 `[info]`、`error:` 和 `level=warn` 中识别。
+  /(?i:trace|verbose)/   comment lead /\[/ ahead /\]/
+  /(?i:trace|verbose)/   comment ahead /:(?:[^:]|$)/
+  /(?i:debug)/   builtin lead /\[/ ahead /\]/
+  /(?i:debug)/   builtin ahead /:(?:[^:]|$)/
+  /(?i:info|notice)/   inserted lead /\[/ ahead /\]/
+  /(?i:info|notice)/   inserted ahead /:(?:[^:]|$)/
+  /(?i:warning|warn)/   warning lead /\[/ ahead /\]/
+  /(?i:warning|warn)/   warning ahead /:(?:[^:]|$)/
+  /(?i:error|err|fatal|critical|crit|severe|panic|alert|emerg)/   deleted lead /\[/ ahead /\]/
+  /(?i:error|err|fatal|critical|crit|severe|panic|alert|emerg)/   deleted ahead /:(?:[^:]|$)/
+  /(?i:level|lvl|severity|loglevel|log_level)/   property lead /(?:^|[ \t(\[{,;|"])/ ahead /[ "]*[=:][ "]*[A-Za-z]/ push level-value
+  # `key=value` 的键：`=` 之后紧接着值。
+  /[A-Za-z0-9_\x80-\xff]+(?:[.\-][A-Za-z0-9_\x80-\xff]+)*/   property lead /(?:^|[ \t(\[{,;|])/ ahead /=[^\s=]/
+  /[A-Za-z0-9_]+/                              word
+  /[\x80-\xff]+/                               text
+
+mode level-value fallthrough eol-pop
+  /[ "]*[=:][ "]*/                             text
+  /(?i:trace|verbose)\b/   comment pop
+  /(?i:debug)\b/   builtin pop
+  /(?i:info|notice)\b/   inserted pop
+  /(?i:warning|warn)\b/   warning pop
+  /(?i:error|err|fatal|critical|crit|severe|panic|alert|emerg)\b/   deleted pop
+
+mode frame eol-pop base text
+  /(?:[A-Za-z_][A-Za-z0-9_$]*[.$])*[A-Za-z_<][A-Za-z0-9_$>]*/   function ahead /\(/

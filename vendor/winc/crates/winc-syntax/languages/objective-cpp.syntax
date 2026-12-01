@@ -1,0 +1,52 @@
+# Objective-C++
+language objective-cpp
+name Objective-C++
+extensions mm
+comment line "//"
+comment block "/*" "*/"
+indent-after "{(["
+
+keywords keyword
+  alignas alignof asm auto break case catch class concept const consteval constexpr constinit
+  const_cast continue co_await co_return co_yield decltype default delete do dynamic_cast else
+  enum explicit export extern final for friend goto if inline mutable namespace new noexcept
+  operator override private protected public register reinterpret_cast requires return sizeof
+  static static_assert static_cast struct switch template this thread_local throw try typedef
+  typeid typename union using virtual volatile while
+keywords builtin
+  true false nullptr NULL void bool char wchar_t char8_t char16_t char32_t short int long float
+  double signed unsigned size_t ptrdiff_t int8_t int16_t int32_t int64_t uint8_t uint16_t
+  uint32_t uint64_t std YES NO nil Nil self super id BOOL SEL Class IMP instancetype
+role word before ( -> function
+
+mode code
+  @c-directives
+  @spaces
+  /\/\*/   comment push block-comment0
+  /\/\/.*/   comment
+  /(?:u8|[uUL])?R"[^()\\ \t"]{0,16}\(/   string push cpp-raw delim "uULR8\"(" ")$\""
+  /"/   string push double
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  /@[A-Za-z_\xc0-\xff][A-Za-z0-9_.\x80-\xff]*/   decorator
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode directive-name fallthrough eol-pop
+  @spaces
+  /[A-Za-z0-9_]+/   function pop
+
+mode include-path fallthrough eol-pop
+  @spaces
+  /<[^>]*>/   string pop
+
+mode block-comment0 kind comment
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode cpp-raw kind string until-delim
+
+mode double kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\]+/   string

@@ -1,0 +1,35 @@
+# Erlang
+language erlang
+name Erlang
+extensions erl hrl escript
+files rebar.config rebar.lock
+interpreters escript
+comment line "%"
+indent-after "{(["
+editor single-quotes
+
+keywords keyword
+  after and andalso band begin bnot bor bsl bsr bxor case catch cond div end fun if let maybe not
+  of or orelse receive rem try when xor
+keywords builtin
+  true false undefined ok error self spawn
+role word before ( -> function
+
+mode code
+  @spaces
+  /%.*/   comment
+  /"/   string push double
+  /'/   string push single
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode double kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\]+/   string
+
+mode single kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'/   string pop
+  /[^'\\]+/   string

@@ -1,0 +1,80 @@
+# HTML：标签、属性、字符实体与注释；`<script>` 的内容按 TypeScript、`<style>` 的内容按 SCSS
+# 着色，到同一行或之后各行的结束标签为止。属性值中的 `{…}` 是表达式，不着色。
+language html
+name HTML
+table dense
+extensions html htm xhtml
+comment block "<!--" "-->"
+name-chars "-"
+indent-after "{"
+tag-indent
+indent-unit "  "
+editor names-in-strings
+
+mode text
+  /<!--/                                       comment push comment
+  /<!\[CDATA\[/                                string push cdata
+  /<![A-Za-z]+/                                decorator lead 1 push declaration
+  /<\?[A-Za-z][A-Za-z0-9:._-]*/                decorator lead 1 push tag   # 处理指令
+  /<(?i:script)\b/                             tag lead 1 push script-tag
+  /<(?i:style)\b/                              tag lead 1 push style-tag
+  /<\/[A-Za-z][A-Za-z0-9:._-]*/                tag lead 2 push tag
+  /<[A-Za-z][A-Za-z0-9:._-]*/                  tag lead 1 push tag
+  @entities
+  /[^<&]+/                                     text
+
+fragment entities
+  /&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);/   escape
+
+# 标签内部：属性名、属性值，到 `>` 为止，可以跨行。
+mode tag
+  @attributes
+  /[\/?]?>/                                    text pop
+
+fragment attributes
+  @spaces
+  /=[ \t]*[^\s"'<>=`{]+/                        string lead 1    # 不带引号的属性值
+  /\{/                                         text push expression
+  /[^\s"'<>\/=?{]+/                            attribute
+  /"[^"]*"/                                    string
+  /'[^']*'/                                    string
+  /"/                                          string push double
+  /'/                                          string push single
+
+mode declaration
+  /[A-Za-z][A-Za-z0-9-]*/                      attribute
+  /"[^"]*"/                                    string
+  />/                                          text pop
+
+# `<script>` 的属性之后，内容嵌入 TypeScript，到 `</script` 为止；之后的结束标签按标签着色。
+mode script-tag
+  />/                                          text embed typescript delim "" "</script"
+  /<\/(?i:script)/                             tag lead 2 switch tag
+  @attributes
+
+mode style-tag
+  />/                                          text embed scss delim "" "</style"
+  /<\/(?i:style)/                              tag lead 2 switch tag
+  @attributes
+
+# 属性值中的表达式，配对的 `}` 结束；只在本行内。
+mode expression eol-pop
+  /\{/                                         text open
+  /\}/                                         text close
+  /[^{}]+/                                     text
+
+mode double kind string
+  /[^"]+/                                      string
+  /"/                                          string pop
+
+mode single kind string
+  /[^']+/                                      string
+  /'/                                          string pop
+
+mode comment kind comment
+  /-->/                                        comment pop
+  /[^-]+/                                      comment
+
+mode cdata kind string
+  /\]\]>/                                      string pop
+  /[^\]]+/                                     string

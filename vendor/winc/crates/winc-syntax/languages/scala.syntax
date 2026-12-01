@@ -1,0 +1,93 @@
+# Scala
+language scala
+name Scala
+extensions scala sc
+interpreters scala
+comment line "//"
+comment block "/*" "*/" nested
+indent-after "{(["
+editor triple-quotes
+
+keywords keyword
+  abstract case catch class def derives do else enum export extends extension final finally for
+  forSome given if implicit import inline lazy match new object opaque override package private
+  protected return sealed super then this throw trait transparent try type using val var while
+  with yield
+keywords builtin
+  true false null Unit Any AnyRef Nothing Int Long Short Byte Double Float Boolean Char String
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @spaces
+  /\/\*/   comment push block-comment0
+  /\/\/.*/   comment
+  /raw"""/   string lead 3 push raw-triple-double
+  /s"""/   string lead 1 push interp-triple-double
+  /f"""/   string lead 1 push interp-triple-double
+  /"""/   string push triple-double
+  /raw'''/   string lead 3 push raw-triple-single
+  /'''/   string push triple-single
+  /raw"/   string lead 3 push raw-double
+  /s"/   string lead 1 push interp-double
+  /f"/   string lead 1 push interp-double
+  /"/   string push double
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  /@[A-Za-z_\xc0-\xff][A-Za-z0-9_.\x80-\xff]*/   decorator
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode block-comment0 kind comment
+  /\/\*/   comment push block-comment0
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode raw-triple-double kind string
+  /"""/   string pop
+  /[^"]+/   string
+
+mode interp-triple-double kind string
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"$\\]+/   string
+
+mode triple-double kind string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"\\]+/   string
+
+mode raw-triple-single kind string
+  /'''/   string pop
+  /[^']+/   string
+
+mode triple-single kind string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'''/   string pop
+  /[^'\\]+/   string
+
+mode raw-double kind string eol-pop
+  /"/   string pop
+  /[^"]+/   string
+
+mode interp-double kind string eol-pop
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"$\\]+/   string
+
+mode double kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\]+/   string
+
+mode interpolation base code
+  /\{/   text push interpolation-group
+  /\}/   string pop
+
+mode interpolation-group base code
+  /\{/   text push interpolation-group
+  /\}/   text pop

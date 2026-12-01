@@ -1,0 +1,20 @@
+  1 | ---
+    | ^^^ decorator
+  2 | import X from "./x";
+    | ^^^^^^ keyword
+    |          ^^^^ keyword
+    |               ^^^^^ string
+  3 | const { title } = Astro.props;
+    | ^^^^^ keyword
+    |                   ^^^^^ type
+  4 | ---
+    | ^^^ decorator
+  5 | <X a={title} />
+    |  ^ tag
+    |    ^ attribute
+  6 | <style>p { margin: 0 }</style>
+    |  ^^^^^ tag
+    |        ^ tag
+    |            ^^^^^^ property
+    |                    ^ number
+    |                         ^^^^^ tag

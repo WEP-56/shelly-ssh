@@ -1,0 +1,45 @@
+  1 | # Title with *emphasis*
+    | ^^^^^^^^^^^^^^^^^^^^^^^ heading
+  2 | Some **strong**, `code`, ~~gone~~ and a [link](https://example.com/a(b)c) here.
+    |      ^^^^^^^^^^ strong
+    |                  ^^^^^^ string
+    |                          ^^^^^^^^ emphasis
+    |                                         ^^^^^^ link
+    |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^ string
+  3 | > - quoted list item with https://auto.link/path.
+    | ^ keyword
+    |   ^ keyword
+  4 | 1. numbered with [ref][r] and <span class="x">tag</span>
+    | ^^ keyword
+    |                  ^^^^^ link
+    |                       ^^^ string
+    |                               ^^^^^^^^^^^^^^^^ tag
+    |                                                  ^^^^^^^ tag
+  5 | [r]: https://example.com/ref
+    | ^^^ link
+    |      ^^^^^^^^^^^^^^^^^^^^^^^ string
+  6 | <!-- a comment -->
+    | ^^^^^^^^^^^^^^^^^^ comment
+  7 | ---
+    | ^^^ keyword
+  8 | ```rust
+    | ^^^^^^^ string
+  9 | fn inside() -> u8 { 1 }
+    | ^^ keyword
+    |    ^^^^^^ function
+    |                ^^ builtin
+    |                     ^ number
+ 10 | ```
+    | ^^^ string
+ 11 | | a | b |
+    | ^ keyword
+    |     ^ keyword
+    |         ^ keyword
+ 12 | |---|:-:|
+    | ^^^^^^^^^ keyword
+ 13 | | `x` | **y** |
+    | ^ keyword
+    |   ^^^ string
+    |       ^ keyword
+    |         ^^^^^ strong
+    |               ^ keyword

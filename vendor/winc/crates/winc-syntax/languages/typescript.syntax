@@ -1,0 +1,24 @@
+# TypeScript：在 JavaScript 之上增加类型相关的关键字。
+language typescript
+name TypeScript
+table dense
+extends javascript
+extensions ts mts cts
+interpreters ts-node tsx
+name-chars "$"
+indent-after "{(["
+indent-unit "  "
+editor single-quotes backticks
+
+keywords keyword replace
+  abstract accessor as asserts async await break case catch class const continue debugger
+  declare default delete do else enum export extends finally for from function if implements
+  import in infer instanceof interface is keyof let namespace new of override private protected
+  public readonly return satisfies static super switch this throw try type typeof unique using
+  var void while yield
+keywords builtin replace
+  true false null undefined string number boolean any unknown never object Promise Array
+  Record console bigint symbol
+
+# TypeScript 中 `<` 是类型参数或类型断言，没有 JSX。
+mode code replace base js

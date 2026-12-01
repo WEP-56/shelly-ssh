@@ -1,0 +1,68 @@
+# Elixir
+language elixir
+name Elixir
+extensions ex exs
+files mix.lock
+interpreters elixir
+comment line "#"
+name-suffixes "?!"
+indent-unit "  "
+editor single-quotes triple-quotes
+
+keywords keyword
+  def defp defmodule defmacro defmacrop defstruct defprotocol defimpl defguard defdelegate
+  defexception do end fn case cond if unless else when with for receive after try catch rescue
+  raise throw quote unquote import alias require use and or not in
+keywords builtin
+  true false nil __MODULE__ __ENV__ __DIR__
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @spaces
+  /#.*/   comment
+  /"""/   string push triple-double
+  /'''/   string push triple-single
+  /"/   string push double
+  /'/   string push single
+  /::/   text
+  /\B:[A-Za-z_][A-Za-z0-9_\-]*[?!]?/   variable
+  /\B:[-+*\/%<!~`^&|][-+*\/%<>=!~`\[\]^&|]*/   variable
+  /@[A-Za-z_\xc0-\xff][A-Za-z0-9_.\x80-\xff]*/   decorator
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode triple-double kind string
+  /#\{/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"#\\]+/   string
+
+mode triple-single kind string
+  /#\{/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'''/   string pop
+  /[^#'\\]+/   string
+
+mode double kind string eol-pop
+  /#\{/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"#\\]+/   string
+
+mode single kind string eol-pop
+  /#\{/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'/   string pop
+  /[^#'\\]+/   string
+
+mode interpolation base code
+  /#/   text
+  /\{/   text push interpolation-group
+  /\}/   string pop
+
+mode interpolation-group base code
+  /#/   text
+  /\{/   text push interpolation-group
+  /\}/   text pop

@@ -1,0 +1,9 @@
+// comment
+$base: #333 !default;
+@mixin m($a: 10px) { width: $a; }
+.btn {
+  &:hover { color: darken($base, 10%); }
+  .icon { @include m(5px); }
+  #{$prop}-top: 1px;
+  a:not(.b) { x: y }
+}

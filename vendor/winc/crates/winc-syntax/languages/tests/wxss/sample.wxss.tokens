@@ -1,0 +1,12 @@
+  1 | .page {
+    | ^^^^^ attribute
+  2 |   width: 750rpx;
+    |   ^^^^^ property
+    |          ^^^^^^ number
+  3 |   color: #1aad19;
+    |   ^^^^^ property
+    |          ^^^^^^^ number
+  4 | }
+  5 | @import "common.wxss";
+    | ^^^^^^^ decorator
+    |         ^^^^^^^^^^^^^ string

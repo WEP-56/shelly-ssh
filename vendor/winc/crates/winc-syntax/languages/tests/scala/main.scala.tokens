@@ -1,0 +1,20 @@
+  1 | object Main extends App {
+    | ^^^^^^ keyword
+    |        ^^^^ type
+    |             ^^^^^^^ keyword
+    |                     ^^^ type
+  2 |   val name = "x"
+    |   ^^^ keyword
+    |              ^^^ string
+  3 |   println(s"Hello $name ${name.length}")
+    |   ^^^^^^^ function
+    |            ^^^^^^^ string
+    |                   ^^^^^ variable
+    |                        ^^^ string
+    |                                      ^^ string
+  4 |   val raw = raw"C:\dir"
+    |   ^^^ keyword
+    |                ^^^^^^^^ string
+  5 |   /* comment /* nested */ */
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  6 | }

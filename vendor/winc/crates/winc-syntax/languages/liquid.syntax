@@ -1,0 +1,54 @@
+# Liquid 模板：按 HTML 着色；`{{ … }}` 是输出，`{% … %}` 是语句，语句的第一个名字按关键字
+# 着色，`|` 之后的名字是过滤器，按函数着色。`{% comment %}` 与 `{% endcomment %}` 之间是注释。
+language liquid
+name Liquid
+extends html
+extensions liquid
+comment block "{% comment %}" "{% endcomment %}"
+comment block "<!--" "-->"
+
+keywords keyword
+  and or not in is if else as with without contains context only ignore missing
+role word before ( -> function
+keywords builtin
+  true false nil null none True False None empty blank
+
+mode text
+  @template-comments
+  @template-tags
+  /[^<&{]+/                                    text
+  /\{/                                         text
+
+mode tag
+  @template-tags
+
+# 语句的第一个名字；没有名字时（`{% # 说明 %}`）按语句的其余部分分析。
+mode template-statement-name base template-statement
+  /[A-Za-z_][A-Za-z0-9_]*/                     keyword switch template-statement
+
+mode template-statement base template-expression
+  /-?%\}/                                      decorator pop
+
+mode template-output base template-expression
+  /-?\}\}/                                     decorator pop
+
+mode template-expression
+  @spaces
+  /#(?:[^%\n]|%[^}\n])*/                       comment
+  /"(?:[^"\\\n]|\\.)*"/                        string
+  /'(?:[^'\\\n]|\\.)*'/                        string
+  /\|\|/                                       text
+  /[A-Za-z_][A-Za-z0-9_]*/                     function lead /\|[ \t]*/
+  @code-numbers
+  /[A-Za-z_][A-Za-z0-9_]*/                     word
+
+mode template-comment kind comment
+  /\{%-?[ \t]*endcomment[ \t]*-?%\}/           comment pop
+  /[^{]+/                                      comment
+
+fragment template-comments
+  /\{%-?[ \t]*comment[ \t]*-?%\}/              comment push template-comment
+
+fragment template-tags
+  /\{%-?/                                      decorator push template-statement-name
+  /\{\{-?/                                     decorator push template-output

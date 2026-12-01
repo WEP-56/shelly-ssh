@@ -1,0 +1,76 @@
+# Swift
+language swift
+name Swift
+extensions swift
+interpreters swift
+comment line "//"
+comment block "/*" "*/" nested
+indent-after "{(["
+editor triple-quotes
+
+keywords keyword
+  actor any as associatedtype async await break case catch class continue convenience default
+  defer deinit do else enum extension fallthrough fileprivate final for func guard if import in
+  init inout internal is lazy let mutating nonisolated open operator override private protocol
+  public repeat required rethrows return some static struct subscript switch throw throws try
+  typealias var weak where while
+keywords builtin
+  true false nil self Self super Int UInt Double Float Bool String Character Array Dictionary Set
+  Optional Result Void Any AnyObject Never
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @c-directives
+  @spaces
+  /\/\*/   comment push block-comment0
+  /\/\/.*/   comment
+  /#+"/   string push swift-raw delim "\"" "\"$"
+  /"""/   string push triple-double
+  /'''/   string push triple-single
+  /"/   string push double
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  /@[A-Za-z_\xc0-\xff][A-Za-z0-9_.\x80-\xff]*/   decorator
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode directive-name fallthrough eol-pop
+  @spaces
+  /[A-Za-z0-9_]+/   function pop
+
+mode include-path fallthrough eol-pop
+  @spaces
+  /<[^>]*>/   string pop
+
+mode block-comment0 kind comment
+  /\/\*/   comment push block-comment0
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode swift-raw kind string until-delim
+
+mode triple-double kind string
+  /\\\(/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"\\]+/   string
+
+mode triple-single kind string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'''/   string pop
+  /[^'\\]+/   string
+
+mode double kind string eol-pop
+  /\\\(/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\]+/   string
+
+mode interpolation base code
+  /\(/   text push interpolation-group
+  /\)/   string pop
+
+mode interpolation-group base code
+  /\(/   text push interpolation-group
+  /\)/   text pop

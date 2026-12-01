@@ -1,0 +1,9 @@
+# ArkTS：在 TypeScript 之上增加 `struct` 和 `constructor` 关键字，声明式界面的装饰器、组件调用、
+# 字符串和注释沿用 TypeScript 的规则。
+language arkts
+name ArkTS
+extends typescript
+extensions ets
+
+keywords keyword
+  struct constructor

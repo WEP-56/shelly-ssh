@@ -1,0 +1,55 @@
+  1 | <!DOCTYPE html>
+    |  ^^^^^^^^ decorator
+    |           ^^^^ attribute
+  2 | <html lang="en">
+    |  ^^^^ tag
+    |       ^^^^ attribute
+    |            ^^^^ string
+  3 | <!-- a comment -->
+    | ^^^^^^^^^^^^^^^^^^ comment
+  4 | <body class="main" data-x='y' disabled>
+    |  ^^^^ tag
+    |       ^^^^^ attribute
+    |             ^^^^^^ string
+    |                    ^^^^^^ attribute
+    |                           ^^^ string
+    |                               ^^^^^^^^ attribute
+  5 |   <p>Don't &amp; text</p>
+    |    ^ tag
+    |            ^^^^^ escape
+    |                        ^ tag
+  6 |   <script type="module">const x = "a"; if (x < 2) { f(); }</script>
+    |    ^^^^^^ tag
+    |           ^^^^ attribute
+    |                ^^^^^^^^ string
+    |                         ^^^^^ keyword
+    |                                   ^^^ string
+    |                                        ^^ keyword
+    |                                                ^ number
+    |                                                     ^ function
+    |                                                             ^^^^^^ tag
+  7 |   <style>.a { color: #fff; }</style>
+    |    ^^^^^ tag
+    |          ^^ attribute
+    |               ^^^^^ property
+    |                      ^^^^ number
+    |                               ^^^^^ tag
+  8 |   <script>
+    |    ^^^^^^ tag
+  9 |     let y = `t ${x}`;
+    |     ^^^ keyword
+    |             ^^^^^ string
+    |                   ^^ string
+ 10 |   </script>
+    |     ^^^^^^ tag
+ 11 |   <div
+    |    ^^^ tag
+ 12 |     style="
+    |     ^^^^^ attribute
+    |           ^ string
+ 13 |       margin: 0;">
+    | ^^^^^^^^^^^^^^^^^ string
+ 14 |   </div>
+    |     ^^^ tag
+ 15 | </body>
+    |   ^^^^ tag

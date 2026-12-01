@@ -1,0 +1,4 @@
+var format = function (v) {
+  return v < 10 ? '0' + v : '' + v;
+};
+module.exports = { format: format };

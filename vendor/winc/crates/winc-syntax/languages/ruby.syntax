@@ -1,0 +1,115 @@
+# Ruby
+language ruby
+name Ruby
+extensions rb rake gemspec rbi podspec jbuilder
+files config.ru Gemfile Rakefile Podfile Vagrantfile Brewfile Fastfile Appfile Guardfile Capfile Dangerfile Steepfile
+interpreters ruby jruby
+comment line "#"
+comment block "=begin" "=end"
+name-sigils "@$"
+name-suffixes "?!"
+indent-after "{(["
+indent-unit "  "
+editor single-quotes backticks
+
+keywords keyword
+  BEGIN END alias and begin break case class def defined do else elsif end ensure for if in
+  module next not or redo rescue retry return super then undef unless until when while yield
+  require require_relative include extend prepend attr_accessor attr_reader attr_writer private
+  protected public raise module_function
+keywords builtin
+  true false nil self __FILE__ __LINE__ __method__ __dir__
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @spaces
+  /^=begin.*$/   comment push line-comment-block0
+  /%[qQwWiIrsx]\(/   string push percent-paren
+  /%\(/   string if-not-value push percent-paren
+  /%[qQwWiIrsx]\[/   string push percent-bracket
+  /%\[/   string if-not-value push percent-bracket
+  /%[qQwWiIrsx]\{/   string push percent-brace
+  /%\{/   string if-not-value push percent-brace
+  /%[qQwWiIrsx]</   string push percent-angle
+  /%</   string if-not-value push percent-angle
+  /%[qQwWiIrsx][!-\/:;?@^_`|~"]/   string push percent-same delim "%qQwWiIrsx" "$"
+  /#.*/   comment
+  /"/   string push double
+  /'/   string push single
+  /`/   string push backtick
+  @variables-ruby
+  @heredocs-compact
+  /\/(?:[^\/\\\[ ]|\\.|\[(?:[^\]\\]|\\.)*\])(?:[^\/\\\[]|\\.|\[(?:[^\]\\]|\\.)*\])*\/[a-z]*/   string if-not-value
+  /::/   text
+  /\B:[A-Za-z_][A-Za-z0-9_\-]*[?!]?/   variable
+  /\B:[-+*\/%<!~`^&|][-+*\/%<>=!~`\[\]^&|]*/   variable
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode line-comment-block0 kind comment
+  /^=end.*$/   comment pop
+  /.+/   comment
+
+mode percent-paren kind string
+  /\\(?:.|$)/   string
+  /\(/   string open
+  /\)/   string close
+  /[^\(\)\\]+/   string
+
+mode percent-bracket kind string
+  /\\(?:.|$)/   string
+  /\[/   string open
+  /\]/   string close
+  /[^\[\]\\]+/   string
+
+mode percent-brace kind string
+  /\\(?:.|$)/   string
+  /\{/   string open
+  /\}/   string close
+  /[^\{\}\\]+/   string
+
+mode percent-angle kind string
+  /\\(?:.|$)/   string
+  /</   string open
+  />/   string close
+  /[^<>\\]+/   string
+
+mode percent-same kind string until-delim
+
+mode double kind string eol-pop
+  /#\{/   string push interpolation
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"#\\]+/   string
+
+mode single kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'/   string pop
+  /[^'\\]+/   string
+
+mode backtick kind string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /`/   string pop
+  /[^`\\]+/   string
+
+mode interpolation base code
+  /#/   text
+  /\{/   text push interpolation-group
+  /\}/   string pop
+
+mode interpolation-group base code
+  /#/   text
+  /\{/   text push interpolation-group
+  /\}/   text pop
+
+mode heredoc kind string close keyword until-delim line
+  @string-variables-ruby
+  /[^$@%!]+/   string
+
+mode heredoc-indented kind string close keyword until-delim line indent base heredoc
+
+mode heredoc-literal kind string close keyword until-delim line
+
+mode heredoc-literal-indented kind string close keyword until-delim line indent

@@ -1,0 +1,6 @@
+2026-11-16T10:42:31.123Z INFO  server started on 127.0.0.1:8080 in 1532ms
+Nov 16 10:42:33 host app[42]: [warn] disk usage 99% at /var/log/app.log:12
+level=error msg="connection refused" request_id=3f2a8b1c-1234-4abc-9def-0123456789ab
+java.net.ConnectException: Connection refused
+	at com.example.Main.run(Main.java:42)
+Caused by: java.io.IOException: closed

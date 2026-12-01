@@ -1,0 +1,66 @@
+# Julia
+language julia
+name Julia
+extensions jl
+interpreters julia
+comment line "#"
+comment block "#=" "=#" nested
+indent-after "{(["
+editor triple-quotes
+
+keywords keyword
+  baremodule begin break catch const continue do else elseif end export finally for function
+  global if import let local macro module quote return struct try using while where mutable
+  abstract primitive type in isa public
+keywords builtin
+  true false nothing missing Inf NaN Int Int64 Float64 String Bool Vector Array Dict println
+  print
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @spaces
+  /#=/   comment push block-comment0
+  /#.*/   comment
+  /"""/   string push triple-double
+  /'''/   string push triple-single
+  /"/   string push double
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  /@[A-Za-z_\xc0-\xff][A-Za-z0-9_.\x80-\xff]*/   decorator
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode block-comment0 kind comment
+  /#=/   comment push block-comment0
+  /=#/   comment pop
+  /[^#=]+/   comment
+
+mode triple-double kind string
+  /\$\(/   string push interpolation
+  @string-variables-instrings
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"$\\]+/   string
+
+mode triple-single kind string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'''/   string pop
+  /[^'\\]+/   string
+
+mode double kind string eol-pop
+  /\$\(/   string push interpolation
+  @string-variables-instrings
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"$\\]+/   string
+
+mode interpolation base code
+  /#/   text
+  /\(/   text push interpolation-group
+  /\)/   string pop
+
+mode interpolation-group base code
+  /#/   text
+  /\(/   text push interpolation-group
+  /\)/   text pop

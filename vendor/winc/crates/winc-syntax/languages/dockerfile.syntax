@@ -1,0 +1,11 @@
+# Dockerfile：指令之后是 Shell 命令，沿用 Shell 的规则，指令名按关键字着色。
+language dockerfile
+name Dockerfile
+extends shell
+extensions dockerfile
+files Dockerfile Containerfile
+prefixes Dockerfile. Containerfile.
+
+keywords keyword
+  FROM AS RUN COPY ADD CMD ENTRYPOINT ENV ARG WORKDIR USER EXPOSE VOLUME LABEL HEALTHCHECK SHELL
+  ONBUILD STOPSIGNAL MAINTAINER

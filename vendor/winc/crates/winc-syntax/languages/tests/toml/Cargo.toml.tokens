@@ -1,0 +1,22 @@
+  1 | [package]
+    | ^^^^^^^^^ heading
+  2 | name = "winc" # comment
+    | ^^^^ property
+    |        ^^^^^^ string
+    |               ^^^^^^^^^ comment
+  3 | version = "0.2.0"
+    | ^^^^^^^ property
+    |           ^^^^^^^ string
+  4 | literal = 'C:\dir\'
+    | ^^^^^^^ property
+    |           ^^^^^^^^^ string
+  5 | multi = """
+    | ^^^^^ property
+    |         ^^^ string
+  6 | two lines"""
+    | ^^^^^^^^^^^^ string
+  7 | [[bin]]
+    | ^^^^^^^ heading
+  8 | path = "src/main.rs"
+    | ^^^^ property
+    |        ^^^^^^^^^^^^^ string

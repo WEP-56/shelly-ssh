@@ -1,0 +1,96 @@
+# Dart
+language dart
+name Dart
+extensions dart
+interpreters dart
+comment line "//"
+comment block "/*" "*/" nested
+indent-after "{(["
+indent-unit "  "
+editor single-quotes triple-quotes
+
+keywords keyword
+  abstract as assert async await base break case catch class const continue covariant default
+  deferred do dynamic else enum export extends extension external factory final finally for
+  Function get hide if implements import in interface is late library mixin new on operator part
+  required rethrow return sealed set show static super switch sync this throw try typedef var
+  void when while with yield
+keywords builtin
+  true false null int double num String bool List Map Set Object Future Stream Iterable Never
+  Null
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @spaces
+  /\/\*/   comment push block-comment0
+  /\/\/.*/   comment
+  /r"""/   string lead 1 push raw-triple-double
+  /"""/   string push triple-double
+  /r'''/   string lead 1 push raw-triple-single
+  /'''/   string push triple-single
+  /r"/   string lead 1 push raw-double
+  /"/   string push double
+  /r'/   string lead 1 push raw-single
+  /'/   string push single
+  /@[A-Za-z_\xc0-\xff][A-Za-z0-9_.\x80-\xff]*/   decorator
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode block-comment0 kind comment
+  /\/\*/   comment push block-comment0
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode raw-triple-double kind string
+  /"""/   string pop
+  /[^"]+/   string
+
+mode triple-double kind string
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"$\\]+/   string
+
+mode raw-triple-single kind string
+  /'''/   string pop
+  /[^']+/   string
+
+mode triple-single kind string
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'''/   string pop
+  /[^$'\\]+/   string
+
+mode raw-double kind string eol-pop
+  /"/   string pop
+  /[^"]+/   string
+
+mode double kind string eol-pop
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"$\\]+/   string
+
+mode raw-single kind string eol-pop
+  /'/   string pop
+  /[^']+/   string
+
+mode single kind string eol-pop
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'/   string pop
+  /[^$'\\]+/   string
+
+mode interpolation base code
+  /\{/   text push interpolation-group
+  /\}/   string pop
+
+mode interpolation-group base code
+  /\{/   text push interpolation-group
+  /\}/   text pop

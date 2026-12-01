@@ -1,0 +1,39 @@
+# SCSS：在 CSS 之上，`$名字` 是变量，`$名字:` 声明变量；`#{…}` 是插值；前面是空白的 `//`
+# 开始行注释（`url(http://…)` 中的不是）。
+language scss
+name SCSS
+table dense
+extends css
+extensions scss
+comment line "//"
+name-sigils "-$"
+
+mode code
+  @scss-code
+
+mode block
+  @scss-code
+
+mode value
+  @line-comments
+  @scss-value
+
+mode url
+  @scss-value
+
+mode interpolation base value
+  /\}/                                         text pop
+
+fragment scss-code
+  @line-comments
+  # 含插值的属性名（`#{$side}-width: 0`），判断条件与 CSS 的声明相同。
+  /(?:[A-Za-z0-9_\x80-\xff-]|\\.)*#\{[^}\n]*\}(?:[A-Za-z0-9_\x80-\xff-]|#\{[^}\n]*\})*/   property push value ahead /[ \t]*:(?:[ \t]|$|[^;{}\n]*(?:[;}]|[^,{;}\s][ \t]*$))/
+  /#\{/                                        text push interpolation
+  /\$[A-Za-z_\x80-\xff-][A-Za-z0-9_\x80-\xff-]*/   property push value ahead /[ \t]*:/
+
+fragment line-comments
+  /(?:^|[ \t]+)\/\/.*/                         comment lead-space
+
+fragment scss-value
+  /#\{/                                        text push interpolation
+  /\$[A-Za-z_\x80-\xff-][A-Za-z0-9_\x80-\xff-]*/   variable

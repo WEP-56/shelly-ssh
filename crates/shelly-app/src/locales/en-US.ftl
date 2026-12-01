@@ -210,3 +210,10 @@ files-copy-path = Copy full path
 host-sftp-sudo = Use sudo for SFTP files (takes effect after reconnect)
 
 files-export = Export local copy
+
+editor-find = Find text
+editor-find-next = Next
+editor-find-prev = Previous
+editor-replace = Replace
+editor-replace-all = Replace all
+editor-replaced = Replaced { $count } matches

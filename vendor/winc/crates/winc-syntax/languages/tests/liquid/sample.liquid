@@ -1,0 +1,7 @@
+{% comment %} note {% endcomment %}
+{% if user.name == "x" and a %}<p class="{{ c | upcase }}">{{ user.name | default: 'Anon' }}</p>{% endif %}
+{%- assign x = 1 -%}
+{{ a
+  | b }}
+<input {% if a %}checked{% endif %}>
+{% # inline comment %}

@@ -697,11 +697,12 @@ impl ShellyApp {
             }
         }
         if self.auth_prompt.as_ref().is_some_and(|prompt| {
-            !prompt.session_id.is_empty()
-                && !self
-                    .controls
-                    .get(&prompt.session_id)
-                    .is_some_and(|control| control.generation == prompt.generation)
+            prompt.canceled()
+                || (!prompt.session_id.is_empty()
+                    && !self
+                        .controls
+                        .get(&prompt.session_id)
+                        .is_some_and(|control| control.generation == prompt.generation))
         }) {
             self.auth_prompt = None;
             ui.close_dialog(DIALOG_AUTH);
@@ -709,6 +710,9 @@ impl ShellyApp {
         while self.auth_prompt.is_none()
             && let Some(prompt) = self.auth_queue.pop_front()
         {
+            if prompt.canceled() {
+                continue;
+            }
             if prompt.session_id.is_empty()
                 || self
                     .controls
@@ -822,7 +826,7 @@ impl ShellyApp {
                     .get(&self.active_session_id)
                     .is_some_and(|c| c.files(command))
                 {
-                    doc.saving = true;
+                    doc.begin_save();
                 } else {
                     ui.toast(t!("files-unavailable")).danger();
                 }
@@ -848,19 +852,14 @@ impl ShellyApp {
     }
 
     fn run_document_in_terminal(&mut self, ui: &mut Ui<'_>, doc_id: &str) {
-        let Some(doc) = self
-            .workspace
-            .documents
-            .iter()
-            .find(|d| d.id == doc_id)
-            .cloned()
-        else {
+        let Some(doc) = self.workspace.documents.iter().find(|d| d.id == doc_id) else {
             return;
         };
         if !self.demo && (doc.is_modified || doc.saving) {
             ui.toast(t!("files-save-before-run")).danger();
             return;
         }
+        let doc_name = doc.name.clone();
         let cmd = if doc.name.ends_with(".sh") {
             format!("sh -- {}", shelly_domain::shell_quote(&doc.remote_path))
         } else {
@@ -868,7 +867,7 @@ impl ShellyApp {
         };
         self.run_command_in_active_pane(&cmd);
         self.bottom_term_collapsed = false;
-        ui.toast(t!("toast-running", file = doc.name));
+        ui.toast(t!("toast-running", file = doc_name));
     }
 
     fn run_command_in_active_pane(&mut self, command: &str) {
@@ -1989,6 +1988,103 @@ mod tests {
         let doc = app.workspace.documents[0].id.clone();
         app.close_document(&first, &doc);
         assert!(!app.workspace.documents.iter().any(|d| d.id == doc));
+    }
+
+    #[test]
+    fn editor_canvas_selection_replaces_text_and_auth_modal_blocks_edits() {
+        let mut target = Offscreen::new(1080., 680., 1.).unwrap();
+        let mut ctx = Context::new(paper_theme(true));
+        let mut app = ShellyApp::new_for_test();
+        app.sessions[0].ide_mode = true;
+        app.workspace.documents = vec![EditorDocument::from_remote(
+            "d",
+            "f",
+            "h",
+            "a.rs",
+            "/a.rs",
+            "hello 中文\nnext\n",
+        )];
+        app.workspace.active_doc_id = "d".into();
+        for _ in 0..2 {
+            ctx.frame(&mut target, &mut app);
+        }
+        ctx.input.pointer = Some((700., 200.));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        ctx.frame(&mut target, &mut app);
+        ctx.input.released = true;
+        ctx.input.down = false;
+        ctx.frame(&mut target, &mut app);
+        ctx.input.shortcuts.push(Shortcut::command('a'));
+        ctx.input.keys.push(cpui::Key::SelectAll);
+        ctx.frame(&mut target, &mut app);
+        assert_eq!(
+            app.workspace.documents[0].selected_text(),
+            "hello 中文\nnext\n"
+        );
+        ctx.input.text = "替换👩‍💻\n完成".into();
+        ctx.frame(&mut target, &mut app);
+        assert_eq!(app.workspace.documents[0].encode_for_save(), "替换👩‍💻\n完成");
+        ctx.input.shortcuts.push(Shortcut::command('z'));
+        ctx.frame(&mut target, &mut app);
+        assert_eq!(
+            app.workspace.documents[0].encode_for_save(),
+            "hello 中文\nnext\n"
+        );
+        ctx.input.shortcuts.push(Shortcut::command('f'));
+        ctx.frame(&mut target, &mut app);
+        assert!(app.workspace.documents[0].find_open);
+        app.workspace.documents[0].find_query = "中文".into();
+        assert!(app.workspace.documents[0].find_next(false));
+        let before = app.workspace.documents[0].encode_for_save();
+        let (reply, _rx) = tokio::sync::oneshot::channel();
+        app.backend_tx
+            .send(backend::Envelope {
+                session_id: String::new(),
+                generation: 0,
+                event: backend::Event::Prompt(shelly_ssh::interaction::UserPrompt::Secret {
+                    host_alias: "test".into(),
+                    label: "Password".into(),
+                    reply,
+                }),
+            })
+            .unwrap();
+        ctx.frame(&mut target, &mut app);
+        ctx.input.text = "password".into();
+        ctx.frame(&mut target, &mut app);
+        assert_eq!(app.workspace.documents[0].encode_for_save(), before);
+    }
+
+    #[test]
+    #[ignore = "manual Winc selection and multiline syntax visual QA"]
+    fn render_winc_editor_qa() {
+        install_translations(AppLanguage::ZhCn);
+        let mut target = Offscreen::new(1080., 680., 1.5).unwrap();
+        let mut ctx = Context::new(paper_theme(true));
+        let mut app = ShellyApp::new_for_test();
+        app.sessions[0].ide_mode = true;
+        let mut doc = EditorDocument::from_remote(
+            "d",
+            "f",
+            "h",
+            "deploy.rs",
+            "/srv/deploy.rs",
+            "/* 多行注释\n   保留词法状态 */\nfn main() {\n    let message = \"你好，世界 👩‍💻\";\n    println!(\"{}\", message);\n}\n",
+        );
+        doc.set_cursor(3, 4);
+        doc.select_to(4, 12, true);
+        doc.find_open = true;
+        doc.find_query = "message".into();
+        doc.replacement = "greeting".into();
+        app.workspace.documents = vec![doc];
+        app.workspace.active_doc_id = "d".into();
+        for _ in 0..3 {
+            ctx.frame(&mut target, &mut app);
+        }
+        save_snapshot_png(
+            target.snapshot(),
+            std::path::Path::new("../../target/preview-winc-editor.png"),
+        );
     }
 
     #[test]

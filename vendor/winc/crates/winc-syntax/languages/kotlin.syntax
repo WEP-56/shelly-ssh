@@ -1,0 +1,66 @@
+# Kotlin
+language kotlin
+name Kotlin
+table dense
+extensions kt kts
+interpreters kotlin kscript
+comment line "//"
+comment block "/*" "*/" nested
+indent-after "{(["
+editor triple-quotes
+
+keywords keyword
+  abstract annotation as break by catch class companion const constructor continue crossinline do
+  else enum external final finally for fun if import in infix init inline inner interface
+  internal is lateinit noinline object open operator override package private protected public
+  reified return sealed super suspend tailrec this throw try typealias typeof val var vararg when
+  where while
+keywords builtin
+  true false null Unit Any Nothing Int Long Short Byte Double Float Boolean Char String
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @spaces
+  /\/\*/   comment push block-comment0
+  /\/\/.*/   comment
+  /"""/   string push triple-double
+  /'''/   string push triple-single
+  /"/   string push double
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  /@[A-Za-z_\xc0-\xff][A-Za-z0-9_.\x80-\xff]*/   decorator
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode block-comment0 kind comment
+  /\/\*/   comment push block-comment0
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode triple-double kind string
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"""/   string pop
+  /[^"$\\]+/   string
+
+mode triple-single kind string
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /'''/   string pop
+  /[^'\\]+/   string
+
+mode double kind string eol-pop
+  /\$\{/   string push interpolation
+  @string-variables-dollar
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"$\\]+/   string
+
+mode interpolation base code
+  /\{/   text push interpolation-group
+  /\}/   string pop
+
+mode interpolation-group base code
+  /\{/   text push interpolation-group
+  /\}/   text pop

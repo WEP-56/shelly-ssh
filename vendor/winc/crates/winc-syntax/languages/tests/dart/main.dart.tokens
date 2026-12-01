@@ -1,0 +1,22 @@
+  1 | import 'package:flutter/material.dart';
+    | ^^^^^^ keyword
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ string
+  2 | @immutable
+    | ^^^^^^^^^^ decorator
+  3 | class App extends StatelessWidget {
+    | ^^^^^ keyword
+    |       ^^^ type
+    |           ^^^^^^^ keyword
+    |                   ^^^^^^^^^^^^^^^ type
+  4 |   final raw = r'C:\dir';
+    |   ^^^^^ keyword
+    |                ^^^^^^^^ string
+  5 |   String greet(String n) => 'Hi $n ${n.length}';
+    |   ^^^^^^ builtin
+    |          ^^^^^ function
+    |                ^^^^^^ builtin
+    |                             ^^^^ string
+    |                                 ^^ variable
+    |                                   ^^^ string
+    |                                              ^^ string
+  6 | }

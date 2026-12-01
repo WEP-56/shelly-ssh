@@ -1,0 +1,38 @@
+# Haskell
+language haskell
+name Haskell
+extensions hs hs-boot hsc
+interpreters runhaskell runghc
+comment line "--"
+comment block "{-" "-}" nested
+name-chars "'"
+indent-unit "  "
+
+keywords keyword
+  case class data default deriving do else foreign if import in infix infixl infixr instance let
+  module newtype of then type where forall qualified as hiding mdo rec proc
+keywords builtin
+  True False Nothing Just Left Right IO Maybe Either Int Integer Double Float Char String Bool
+  show print return pure map fmap
+role word capitalized -> type
+role word before ( -> function
+
+mode code
+  @spaces
+  /\{-/   comment push block-comment0
+  /--.*/   comment
+  /"/   string push double
+  /'(?:\\.[^'\n]{0,8}|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff']*/   word
+
+mode block-comment0 kind comment
+  /\{-/   comment push block-comment0
+  /-\}/   comment pop
+  /[^\-{]+/   comment
+
+mode double kind string eol-pop
+  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\]+/   string

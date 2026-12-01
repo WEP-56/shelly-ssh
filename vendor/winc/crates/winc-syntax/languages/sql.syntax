@@ -1,0 +1,54 @@
+# SQL
+language sql
+name SQL
+table dense
+extensions sql
+comment line "--"
+comment block "/*" "*/"
+ignore-case
+indent-after "("
+editor single-quotes backticks
+
+keywords keyword
+  select from where insert into values update set delete create table drop alter add column
+  rename to join left right inner outer full cross natural on using group by order having limit
+  offset fetch and or not null as distinct all any some exists in is like ilike between case when
+  then else end union intersect except with recursive returning default primary key foreign
+  references unique check constraint index view database schema if replace truncate grant revoke
+  begin commit rollback transaction savepoint asc desc nulls over partition window rows unbounded
+  preceding following lateral cascade restrict trigger procedure function return returns declare
+  do nothing conflict merge matched temporary sequence top escape collate cast explain analyze
+keywords builtin
+  true false unknown count sum avg min max coalesce nullif int integer smallint bigint tinyint
+  decimal numeric real float double precision char varchar text boolean bool date time timestamp
+  timestamptz interval uuid json jsonb blob bytea serial bigserial
+role word before ( -> function
+
+mode code
+  @spaces
+  /\/\*/   comment push block-comment0
+  /--.*/   comment
+  /"/   property push quoted-identifier
+  /'/   string push single
+  /`/   property push backtick
+  @code-numbers
+  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
+  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+
+mode block-comment0 kind comment
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode quoted-identifier kind property eol-pop
+  /""/   property
+  /"/   property pop
+  /[^"]+/   property
+
+mode single kind string eol-pop
+  /''/   string
+  /'/   string pop
+  /[^']+/   string
+
+mode backtick kind property eol-pop
+  /`/   property pop
+  /[^`]+/   property
