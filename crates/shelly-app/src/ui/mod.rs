@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod editor_area;
+mod editor_find;
 pub mod host_rail;
 pub mod live_terminal;
 pub mod modals;

@@ -55,6 +55,8 @@ winc-core = { path = "vendor/winc/crates/winc-core" }
 winc-syntax = { path = "vendor/winc/crates/winc-syntax" }
 ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
 unicode-segmentation = "1"
+regex = "1"
+regex-automata = { version = "0.4", default-features = false, features = ["std"] }
 time = { version = "0.3", features = ["formatting"] }
 
 # Windows 原生系统接口（无边框顶栏 WM_NCHITTEST、Win11 吸附、DWM 防闪烁遮蔽）

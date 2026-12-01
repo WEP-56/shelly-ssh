@@ -15,3 +15,5 @@ winc-core.workspace = true
 winc-syntax.workspace = true
 ropey.workspace = true
 unicode-segmentation.workspace = true
+regex.workspace = true
+regex-automata.workspace = true

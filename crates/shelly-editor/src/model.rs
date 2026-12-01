@@ -39,8 +39,11 @@ pub struct EditorDocument {
     drag_scroll_remainder: [f32; 2],
     pub find_open: bool,
     pub find_query: String,
+    pub find_options: crate::FindOptions,
     pub replacement: String,
     pub edit_error: Option<String>,
+    search: crate::search::Search,
+    pending_find: Option<(String, crate::FindOptions, bool)>,
 }
 
 impl EditorDocument {
@@ -91,8 +94,11 @@ impl EditorDocument {
             drag_scroll_remainder: [0.; 2],
             find_open: false,
             find_query: String::new(),
+            find_options: crate::FindOptions::default(),
             replacement: String::new(),
             edit_error: None,
+            search: crate::search::Search::default(),
+            pending_find: None,
         }
     }
     pub fn from_download(
@@ -488,79 +494,98 @@ impl EditorDocument {
         spans_from_tokens(text, &tokens)
     }
     pub fn find_next(&mut self, backwards: bool) -> bool {
-        if self.find_query.is_empty() {
+        if matches!(self.find_status(), crate::FindStatus::Searching) {
+            self.pending_find = Some((self.find_query.clone(), self.find_options, backwards));
             return false;
         }
-        let raw = self.text.to_string();
-        let from = if backwards {
-            self.selection.from()
-        } else {
-            self.selection.to()
-        };
-        let byte = self.text.char_to_byte(from);
-        let found = if backwards {
-            raw[..byte]
-                .rfind(&self.find_query)
-                .or_else(|| raw[byte..].rfind(&self.find_query).map(|i| i + byte))
-        } else {
-            raw[byte..]
-                .find(&self.find_query)
-                .map(|i| i + byte)
-                .or_else(|| raw[..byte].find(&self.find_query))
-        };
-        let Some(start) = found else {
+        let Some(selection) = self.search.navigate(self.selection, backwards) else {
             return false;
         };
-        let start = self.text.byte_to_char(start);
-        self.selection = Selection::new(start, start + self.find_query.chars().count());
+        self.selection = selection;
         self.sync_cursor();
         true
     }
-    pub fn replace_current(&mut self) {
-        if !self.find_query.is_empty() && self.selected_text() == self.find_query {
-            self.insert_text(&self.replacement.clone());
+
+    /// Poll a background search or replacement. Rope snapshots, query and text
+    /// version travel together; a result from before any edit is discarded.
+    pub fn refresh_find(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        if !self.find_open {
+            self.search.close();
+            self.pending_find = None;
+            return;
         }
-        self.find_next(false);
+        if let Some(plan) = self.search.refresh(
+            &self.text,
+            self.history.version(),
+            &self.find_query,
+            self.find_options,
+            wake.clone(),
+        ) {
+            let notice = self.search.notice.take();
+            if let Some((text, transaction, first_line)) = plan.prepared {
+                self.text = text;
+                self.selection = transaction.after;
+                self.history.push(transaction);
+                self.syntax.borrow_mut().invalidate_from(first_line);
+                self.goal_column = None;
+                self.is_modified = self.history.is_dirty();
+                self.sync_cursor();
+            }
+            self.search.refresh(
+                &self.text,
+                self.history.version(),
+                &self.find_query,
+                self.find_options,
+                wake,
+            );
+            self.search.notice = notice;
+        }
+        if let Some((query, options, _)) = &self.pending_find {
+            if *query != self.find_query
+                || *options != self.find_options
+                || matches!(
+                    self.find_status(),
+                    crate::FindStatus::Invalid(_) | crate::FindStatus::Empty
+                )
+            {
+                self.pending_find = None;
+            } else if matches!(self.find_status(), crate::FindStatus::Ready { .. }) {
+                let (_, _, backwards) = self.pending_find.take().unwrap();
+                self.find_next(backwards);
+                self.ensure_cursor_visible(12);
+            }
+        }
     }
-    pub fn replace_all(&mut self) -> anyhow::Result<usize> {
+
+    pub fn find_status(&self) -> crate::FindStatus {
         if self.find_query.is_empty() {
-            return Ok(0);
+            return crate::FindStatus::Empty;
         }
-        let raw = self.text.to_string();
-        let matches: Vec<_> = raw
-            .match_indices(&self.find_query)
-            .take(100_001)
-            .map(|(i, _)| self.text.byte_to_char(i))
-            .collect();
-        anyhow::ensure!(
-            matches.len() <= 100_000,
-            "匹配超过 100,000 处，请缩小查找范围"
-        );
-        let size = raw
-            .len()
-            .saturating_sub(matches.len() * self.find_query.len())
-            .saturating_add(matches.len().saturating_mul(self.replacement.len()));
-        anyhow::ensure!(
-            size <= 20 * 1024 * 1024,
-            "替换后文本超过 20 MiB，未应用此操作"
-        );
-        let count = matches.len();
-        let changes = matches
-            .into_iter()
-            .rev()
-            .map(|start| winc_core::Change {
-                start,
-                removed: self.find_query.clone(),
-                inserted: self.replacement.clone(),
-            })
-            .collect();
-        self.apply(Transaction::new(
-            changes,
-            self.selection,
-            Selection::point(0),
-            EditKind::Other,
-        ));
-        Ok(count)
+        if !self
+            .search
+            .matches_key(self.history.version(), &self.find_query, self.find_options)
+        {
+            return crate::FindStatus::Searching;
+        }
+        self.search.status(self.selection)
+    }
+
+    pub fn replace_matches(&mut self, all: bool) -> bool {
+        if !self
+            .search
+            .matches_key(self.history.version(), &self.find_query, self.find_options)
+        {
+            return false;
+        }
+        let started = self.search.replace(&self.replacement, self.selection, all);
+        if !all && !started {
+            self.find_next(false);
+        }
+        started
+    }
+
+    pub fn take_find_notice(&mut self) -> Option<Result<usize, String>> {
+        self.search.notice.take()
     }
 }
 
@@ -659,13 +684,28 @@ mod tests {
         let mut d = doc("甲 foo\n乙 foo\n");
         d.find_query = "foo".into();
         d.replacement = "你好".into();
+        d.find_open = true;
+        let wait = |d: &mut EditorDocument| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                d.refresh_find(std::sync::Arc::new(|| {}));
+                if matches!(d.find_status(), crate::FindStatus::Ready { .. }) {
+                    break;
+                }
+                assert!(std::time::Instant::now() < end);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        wait(&mut d);
         assert!(d.find_next(false));
         assert_eq!(d.cursor_line, 0);
         assert!(d.find_next(false));
         assert_eq!(d.cursor_line, 1);
         assert!(d.find_next(false));
         assert_eq!(d.cursor_line, 0);
-        assert_eq!(d.replace_all().unwrap(), 2);
+        assert!(d.replace_matches(true));
+        wait(&mut d);
+        assert_eq!(d.take_find_notice(), Some(Ok(2)));
         assert_eq!(d.encode_for_save(), "甲 你好\n乙 你好\n");
         d.undo();
         assert_eq!(d.encode_for_save(), "甲 foo\n乙 foo\n");

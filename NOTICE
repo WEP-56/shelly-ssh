@@ -48,6 +48,11 @@ The text encoding detection policy in crates/shelly-editor/src/codec.rs
 was implemented with reference to Winc crates/winc-search/src/text.rs
 at the Winc commit identified above.
 
+Whole-word boundaries and regex replacement escape semantics in
+crates/shelly-editor/src/search.rs are adapted from Winc's
+crates/winc-search/src/matcher.rs at the same commit. Background search,
+snapshot validation and UI integration are Shelly adaptations.
+
 Vendored Winc editor components
 
 vendor/winc contains winc-core, winc-syntax and winc-emoji at the Winc

@@ -214,9 +214,9 @@ pub fn obsidian_theme(compact: bool) -> Theme {
    - 左侧 44px 行号栏（Gutter）+ 右侧代码编辑视口，只遍历当前屏幕可见的 30~50 行；
    - 对每一可见行调用 `winc_syntax::highlight_line` 获取 `TokenKind`（Keyword, String, Comment, Function, Type, Number, Operator, Property），映射到 Paper / Obsidian 代码语法色板，逐段用 `frame.cell_text` 绘制；
    - 支持核心高频快捷键：`Ctrl+S`（保存回远端）、`Ctrl+Z` / `Ctrl+Y`（多步撤销重做）、`Ctrl+F`（页内查找条）、`Tab` / `Shift+Tab`（缩进）、选中复制粘贴。
-3. **安全保存与一键运行闭环**：
+3. **安全保存**：
    - **`Ctrl+S` 保存**：后台任务先 `sftp.stat(path)` 对比打开时的 `mtime`；若远端文件在此期间被其他进程改过，弹出 `AlertDialog` 询问“远端文件已变更，是否覆盖？”；确认无冲突后写回字节流（保持原文件 Unix 权限位与 LF 换行），右上角弹绿色 Toast：`已将 compose.yaml 保存到 prod-tokyo`。
-   - **右上角 `[▶ 在终端中运行]` 按钮**：若当前文件有未保存修改可自动先保存，然后根据扩展名拼装安全的切换目录并执行指令（如 `cd '/srv' && ./deploy.sh\r` 或 `python3 script.py\r`）直接注入底部的活动终端窗格！
+   - 编辑器工具栏提供重载、导出和保存。2026-12-01 按用户要求移除“在终端中运行”；需要执行脚本时在下方终端输入命令。
 
 ---
 

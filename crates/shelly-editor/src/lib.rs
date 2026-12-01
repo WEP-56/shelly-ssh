@@ -1,8 +1,10 @@
 //! Remote document model backed by Winc's Rope, edit history and syntax engine.
 mod codec;
 mod model;
+mod search;
 pub use codec::Encoding;
 pub use model::EditorDocument;
+pub use search::{FindOptions, FindStatus};
 
 /// 远端文件的原始换行符类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -83,7 +83,6 @@ terminal-show = Show terminal
 ## Remote Editor
 editor-no-file = No file open
 editor-no-file-desc = Select a file from the Explorer on the left to edit remotely
-editor-run = Run in terminal
 editor-save = Save file (Ctrl+S)
 editor-ln-col = Ln { $line }, Col { $col }
 
@@ -145,7 +144,6 @@ toast-duplicated = Duplicated { $alias }
 toast-removed = Removed { $alias }
 toast-copied = Copied to clipboard
 toast-saved-file = Saved { $file } to { $host }
-toast-running = Running { $file } in terminal
 toast-switched-ide = Switched to Remote IDE Workspace
 toast-switched-classic = Returned to Classic Terminal View
 
@@ -187,7 +185,6 @@ files-refresh = Refresh
 files-saving = Saving…
 files-saved = File saved to remote host
 files-unavailable = Session unavailable or file queue full; please retry
-files-save-before-run = Save the file before running it in the terminal
 files-discard-title = Discard unsaved changes?
 files-discard-description = Closing discards local edits and cancels transfers. A save in progress may already have reached the server.
 files-discard-confirm = Discard and close
@@ -217,6 +214,17 @@ editor-find-prev = Previous
 editor-replace = Replace
 editor-replace-all = Replace all
 editor-replaced = Replaced { $count } matches
+editor-find-case = Match case
+editor-find-word = Whole word
+editor-find-regex = Regular expression
+editor-find-regex-help = Regular expression; groups and multiline matches supported, lookaround and backreferences unsupported
+editor-find-close = Close find (Esc)
+editor-find-searching = Searching…
+editor-find-replacing = Preparing replacements…
+editor-find-count = { $current } / { $count }
+editor-find-limited = More than { $count } matches; narrow the query
+editor-find-invalid = Invalid search expression
+editor-replace-help = Regex mode supports $1, { "${name}" }, \n and \t; literal mode preserves text
 
 terminal-paste = Paste
 terminal-find = Search terminal history

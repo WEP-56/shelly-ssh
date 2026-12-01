@@ -17,6 +17,10 @@ use shelly_terminal::{ConnectionState, EntryKind, PaneSlot, SessionTab, Terminal
 
 use crate::theme::TerminalPalette;
 
+#[cfg(test)]
+#[path = "tests/terminal_drawer.rs"]
+mod tests;
+
 pub const TAG_TERM_PRIMARY: u32 = 101;
 pub const TAG_TERM_SECONDARY: u32 = 102;
 
@@ -111,6 +115,7 @@ pub fn render_bottom_terminal_drawer(
     };
     let split_on = session.as_ref().is_some_and(|s| s.split_mode);
     let mut clear_clicked = false;
+    let modal_open = super::modal_open(ui);
 
     ui.column()
         .w_fill()
@@ -121,15 +126,14 @@ pub fn render_bottom_terminal_drawer(
         .overflow_hidden()
         .children(|ui| {
             // 1. 28px 抽屉顶栏（中央 36x4 胶囊拖拽手柄，上下拖动实时调整终端高度）
-            let (_, header_resp) = ui
-                .row()
+            ui.row()
                 .w_fill()
                 .h(28)
                 .px(8)
                 .bg(palette.surface)
                 .justify_between()
                 .items_center()
-                .children_with_response(|ui| {
+                .children(|ui| {
                     // 左侧：终端标题 + user@alias (latency)
                     ui.row().gap(8).items_center().children(|ui| {
                         ui.icon(IconName::Terminal)
@@ -147,34 +151,73 @@ pub fn render_bottom_terminal_drawer(
                         }
                     });
 
-                    // 中央：CPUI 抽屉胶囊手柄 (36 x 4)
-                    ui.canvas(36, 12).paint(|p| {
+                    // Only this separate handle owns the drag; a parent response also
+                    // reports child presses and would capture the toolbar buttons.
+                    let handle = ui.canvas(Sizing::FILL, 28).paint(|p| {
                         let active = p.response().hovered() || p.response().pressed();
                         let c = if active {
                             p.theme().accent
                         } else {
                             palette.muted.alpha(0.45)
                         };
-                        p.rounded(Rect::new(0.0, 4.0, 36.0, 4.0), 2.0, c);
+                        let (width, _) = p.size();
+                        let pill_width = width.min(36.0);
+                        p.rounded(
+                            Rect::new((width - pill_width) / 2.0, 12.0, pill_width, 4.0),
+                            2.0,
+                            c,
+                        );
                     });
+                    ui.grab(&handle);
+                    if handle.hovered() || handle.pressed() {
+                        ui.set_cursor(CursorIcon::ResizeVertical);
+                    }
+                    let pointer_y = ui.pointer().map(|(_, y)| y);
+                    let drag_allowed = ui.input().down && !ui.input().focus_lost && !modal_open;
+                    ui.local_mut(
+                        "bottom-term-drag",
+                        || None::<(f32, f32)>,
+                        |drag_start| {
+                            if !handle.pressed() || !drag_allowed {
+                                *drag_start = None;
+                            } else if let Some(py) = pointer_y {
+                                if let Some((start_y, start_h)) = *drag_start {
+                                    let delta = start_y - py;
+                                    if delta.abs() > 2.0 {
+                                        *collapsed = false;
+                                        *height = (start_h + delta).clamp(110.0, 420.0);
+                                    }
+                                } else {
+                                    *drag_start = Some((py, *height));
+                                }
+                            }
+                        },
+                    );
 
                     // 右侧：快捷操作（拆分、清屏、展开高度、收起抽屉）
                     ui.row().gap(2).items_center().children(|ui| {
-                        let split_btn =
-                            mini_term_icon_btn(ui, IconName::SplitView, palette, split_on);
-                        ui.tooltip(&split_btn, t!("terminal-split"));
-                        if split_btn.clicked() {
+                        if mini_term_icon_btn(
+                            ui,
+                            IconName::SplitView,
+                            palette,
+                            split_on,
+                            t!("terminal-split"),
+                        ) {
                             actions.toggle_split = true;
                         }
 
-                        let clear_btn = mini_term_icon_btn(ui, IconName::Eraser, palette, false);
-                        ui.tooltip(&clear_btn, t!("terminal-clear"));
-                        if clear_btn.clicked() {
+                        if mini_term_icon_btn(
+                            ui,
+                            IconName::Eraser,
+                            palette,
+                            false,
+                            t!("terminal-clear"),
+                        ) {
                             clear_clicked = true;
                         }
 
                         let is_tall = *height >= 340.0 && !*collapsed;
-                        let expand_btn = mini_term_icon_btn(
+                        let expand_clicked = mini_term_icon_btn(
                             ui,
                             if is_tall {
                                 IconName::Shrink
@@ -183,16 +226,13 @@ pub fn render_bottom_terminal_drawer(
                             },
                             palette,
                             false,
-                        );
-                        ui.tooltip(
-                            &expand_btn,
                             if is_tall {
                                 t!("terminal-restore")
                             } else {
                                 t!("terminal-expand")
                             },
                         );
-                        if expand_btn.clicked() {
+                        if expand_clicked {
                             if is_tall {
                                 *height = 190.0;
                             } else {
@@ -201,7 +241,7 @@ pub fn render_bottom_terminal_drawer(
                             }
                         }
 
-                        let fold_btn = mini_term_icon_btn(
+                        let fold_clicked = mini_term_icon_btn(
                             ui,
                             if *collapsed {
                                 IconName::ChevronUp
@@ -210,16 +250,13 @@ pub fn render_bottom_terminal_drawer(
                             },
                             palette,
                             false,
-                        );
-                        ui.tooltip(
-                            &fold_btn,
                             if *collapsed {
                                 t!("terminal-show")
                             } else {
                                 t!("terminal-collapse")
                             },
                         );
-                        if fold_btn.clicked() {
+                        if fold_clicked {
                             *collapsed = !*collapsed;
                         }
                     });
@@ -228,32 +265,6 @@ pub fn render_bottom_terminal_drawer(
             if clear_clicked && let Some(s) = session.as_deref_mut() {
                 s.active_pane_mut().clear();
             }
-
-            // 鼠标按住抽屉顶栏上下拖拽调整高度
-            ui.grab(&header_resp);
-            if header_resp.hovered() || header_resp.pressed() {
-                ui.set_cursor(CursorIcon::ResizeVertical);
-            }
-            let pointer_y = ui.pointer().map(|(_, y)| y);
-            ui.local_mut(
-                "bottom-term-drag",
-                || None::<(f32, f32)>,
-                |drag_start| {
-                    if !header_resp.pressed() {
-                        *drag_start = None;
-                    } else if let Some(py) = pointer_y {
-                        if let Some((start_y, start_h)) = *drag_start {
-                            let delta = start_y - py;
-                            if delta.abs() > 2.0 {
-                                *collapsed = false;
-                                *height = (start_h + delta).clamp(110.0, 420.0);
-                            }
-                        } else {
-                            *drag_start = Some((py, *height));
-                        }
-                    }
-                },
-            );
 
             // 2. 内嵌同一个终端舞台（切换模式零重连、零丢历史！）
             if !*collapsed {
@@ -283,18 +294,31 @@ fn mini_term_icon_btn(
     icon: IconName,
     palette: TerminalPalette,
     active: bool,
-) -> cpui::Response {
-    let (_, resp) = ui
-        .row()
-        .size(22, 22)
-        .rounded_sm()
-        .hover(|s| s.bg(palette.fg.alpha(0.10)))
-        .center()
-        .children_with_response(|ui| {
+    label: impl std::fmt::Display,
+) -> bool {
+    // A single hit target: an interactive Icon nested inside a responding
+    // container receives the click itself, rather than clicking its parent.
+    let resp = ui
+        .canvas(22, 22)
+        .keys(&[Key::Space, Key::Enter])
+        .aria_role(cpui::accesskit::Role::Button)
+        .aria_label(&label)
+        .paint(|p| {
+            if p.response().focus_ring() > 0.0 {
+                p.rounded(Rect::new(0., 0., 22., 22.), 4., palette.fg);
+                p.rounded(Rect::new(1., 1., 20., 20.), 3., palette.surface);
+            }
+            if p.response().hovered() || p.response().pressed() {
+                p.rounded(Rect::new(0., 0., 22., 22.), 4., palette.fg.alpha(0.10));
+            }
             let c = if active { palette.fg } else { palette.muted };
-            ui.icon(icon).size(12.5).text_color(c);
+            p.icon(icon, Rect::new(4.75, 4.75, 12.5, 12.5), c);
         });
-    resp
+    ui.tooltip(&resp, label);
+    if resp.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    resp.clicked() || ui.key_pressed_on(&resp, Key::Space) || ui.key_pressed_on(&resp, Key::Enter)
 }
 
 fn render_empty_terminal(ui: &mut Ui<'_>, palette: TerminalPalette, actions: &mut TerminalActions) {

@@ -1,5 +1,5 @@
 //! 轻量无 Agent 远程代码编辑区 (`RemoteEditorArea`)：
-//! - 顶部胶囊文档标签栏（显示文件图标、未保存圆点 `●`、关闭按钮、右上角 `[▶ 运行]` 与 `[💾 保存]`）；
+//! - 顶部胶囊文档标签栏（文件图标、未保存圆点 `●`、关闭、重载、导出与保存）；
 //! - 面包屑路径栏（`prod-tokyo ❯ /srv/deploy.sh` | `Shell · UTF-8 · LF · Ln 1, Col 1`）；
 //! - 基于 `Ui::custom` + `Frame::cell_char` + `Canvas::ime()` 的行号 Gutter 与词法高亮代码编辑视口！
 
@@ -25,7 +25,6 @@ pub struct EditorActions {
     pub export_doc: Option<String>,
     pub reload_doc: Option<String>,
     pub save_doc: Option<String>,
-    pub run_in_terminal: Option<String>,
 }
 
 pub fn render_remote_editor_area(
@@ -180,7 +179,7 @@ pub fn render_remote_editor_area(
                         }
                     });
 
-                    // 标签栏右侧动作按钮：[▶ 在终端运行] + [💾 保存]
+                    // 标签栏右侧：重载、导出与保存。
                     let active_doc = &documents[active_idx];
                     let active_id = active_doc.id.clone();
                     let is_modified = active_doc.is_modified;
@@ -209,18 +208,6 @@ pub fn render_remote_editor_area(
                         {
                             actions.export_doc = Some(active_id.clone());
                         }
-                        if ui
-                            .button(t!("editor-run"))
-                            .icon(IconName::Play)
-                            .ghost()
-                            .small()
-                            .icon_only()
-                            .tooltip(t!("editor-run"))
-                            .clicked()
-                        {
-                            actions.run_in_terminal = Some(active_id.clone());
-                        }
-
                         let save_btn = ui
                             .button(t!("common-save"))
                             .icon(IconName::Save)
@@ -309,45 +296,7 @@ pub fn render_remote_editor_area(
                     });
                 });
 
-            if doc.find_open {
-                ui.column().w_fill().gap(4).p(6).children(|ui| {
-                    ui.row().w_fill().gap(4).children(|ui| {
-                        let submitted = ui
-                            .text_input(&mut doc.find_query)
-                            .placeholder(t!("editor-find"))
-                            .autofocus()
-                            .submitted();
-                        if submitted || ui.button(t!("editor-find-next")).small().clicked() {
-                            doc.find_next(false);
-                            doc.ensure_cursor_visible(12);
-                        }
-                        if ui.button(t!("editor-find-prev")).small().clicked() {
-                            doc.find_next(true);
-                            doc.ensure_cursor_visible(12);
-                        }
-                        if ui.button("×").ghost().small().clicked() {
-                            doc.find_open = false;
-                        }
-                    });
-                    ui.row().w_fill().gap(4).children(|ui| {
-                        ui.text_input(&mut doc.replacement)
-                            .placeholder(t!("editor-replace"));
-                        if ui.button(t!("editor-replace")).small().clicked() {
-                            doc.replace_current();
-                        }
-                        if ui.button(t!("editor-replace-all")).small().clicked() {
-                            match doc.replace_all() {
-                                Ok(count) => {
-                                    ui.toast(t!("editor-replaced", count = count));
-                                }
-                                Err(error) => {
-                                    ui.toast(error.to_string()).danger();
-                                }
-                            }
-                        }
-                    });
-                });
-            }
+            let restore_focus = super::editor_find::render(ui, doc, modal_open);
 
             // 3. 代码编辑视口（`Ui::custom` 绘制行号与词法高亮 + `Canvas::ime()` 处理编辑）
             use std::hash::{Hash, Hasher};
@@ -379,7 +328,7 @@ pub fn render_remote_editor_area(
                 let canvas = ui
                     .canvas(Sizing::FILL, Sizing::FILL)
                     .ime()
-                    .keys(&[Key::Tab])
+                    .keys(&[Key::Tab, Key::F3])
                     .paint(|p| {
                         let (_, h) = p.size();
                         let font = Font::mono(font_size);
@@ -402,6 +351,10 @@ pub fn render_remote_editor_area(
                             p.ime_caret(Rect::new(caret_x, caret_y, 2.0, LINE_HEIGHT));
                         }
                     });
+
+                if restore_focus {
+                    ui.focus(&canvas);
+                }
 
                 if canvas.hovered() {
                     ui.set_cursor(CursorIcon::Text);
@@ -575,6 +528,12 @@ pub fn render_remote_editor_area(
                     }
                     if ui.shortcut_pressed(Shortcut::command('f')) {
                         doc.find_open = true;
+                    }
+                    if ui.key_pressed_on(&canvas, Key::F3) {
+                        doc.find_open = true;
+                        doc.find_next(ui.input().shift);
+                        doc.ensure_cursor_visible(visible_rows);
+                        doc.ensure_column_visible(visible_cells);
                     }
                     if ui.shortcut_pressed(Shortcut::command('z').shift()) {
                         edited |= doc.redo();

@@ -936,28 +936,6 @@ impl ShellyApp {
             .success();
     }
 
-    fn run_document_in_terminal(&mut self, ui: &mut Ui<'_>, doc_id: &str) {
-        let Some(doc) = self.workspace.documents.iter().find(|d| d.id == doc_id) else {
-            return;
-        };
-        if !self.demo && (doc.is_modified || doc.saving) {
-            ui.toast(t!("files-save-before-run")).danger();
-            return;
-        }
-        let doc_name = doc.name.clone();
-        let cmd = if doc.name.ends_with(".sh") {
-            shelly_domain::shell_quote(&doc.remote_path)
-        } else {
-            format!("cat -- {}", shelly_domain::shell_quote(&doc.remote_path))
-        };
-        if !self.run_command_in_active_pane(&cmd) {
-            ui.toast(t!("files-unavailable")).danger();
-            return;
-        }
-        self.bottom_term_collapsed = false;
-        ui.toast(t!("toast-running", file = doc_name));
-    }
-
     fn run_command_in_active_pane(&mut self, command: &str) -> bool {
         let Some(idx) = self.active_session_index() else {
             return false;
@@ -1995,9 +1973,6 @@ impl App for ShellyApp {
         if let Some(doc_id) = editor_actions.save_doc {
             self.save_document(ui, &doc_id);
         }
-        if let Some(doc_id) = editor_actions.run_in_terminal {
-            self.run_document_in_terminal(ui, &doc_id);
-        }
 
         // 终端剪贴板复制动作
         if let Some(text) = term_actions.copy_text {
@@ -2194,6 +2169,18 @@ mod tests {
         ctx.frame(&mut target, &mut app);
         assert!(app.workspace.documents[0].find_open);
         app.workspace.documents[0].find_query = "中文".into();
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            ctx.frame(&mut target, &mut app);
+            if matches!(
+                app.workspace.documents[0].find_status(),
+                shelly_editor::FindStatus::Ready { .. }
+            ) {
+                break;
+            }
+            assert!(Instant::now() < end, "background search did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert!(app.workspace.documents[0].find_next(false));
         let before = app.workspace.documents[0].encode_for_save();
         let (reply, _rx) = tokio::sync::oneshot::channel();
@@ -2237,13 +2224,59 @@ mod tests {
         doc.replacement = "greeting".into();
         app.workspace.documents = vec![doc];
         app.workspace.active_doc_id = "d".into();
-        for _ in 0..3 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
             ctx.frame(&mut target, &mut app);
+            if matches!(
+                app.workspace.documents[0].find_status(),
+                shelly_editor::FindStatus::Ready { .. }
+            ) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
+        ctx.frame(&mut target, &mut app);
         save_snapshot_png(
             target.snapshot(),
             std::path::Path::new("../../target/preview-winc-editor.png"),
         );
+        for (language, suffix, query) in [
+            (AppLanguage::ZhCn, "zh", r"(?P<name>message)"),
+            (AppLanguage::EnUs, "en", "("),
+        ] {
+            app.prefs.language = language;
+            let _ = cpui::i18n::set_language(language.tag());
+            let doc = &mut app.workspace.documents[0];
+            doc.find_options.regex = true;
+            doc.find_options.case_sensitive = false;
+            doc.find_options.whole_word = true;
+            doc.find_query = query.into();
+            doc.replacement = "${name}_new".into();
+            let mut narrow = Offscreen::new(920., 640., 1.5).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                ctx.frame(&mut narrow, &mut app);
+                if !matches!(
+                    app.workspace.documents[0].find_status(),
+                    shelly_editor::FindStatus::Searching
+                ) {
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            ctx.frame(&mut narrow, &mut app);
+            save_snapshot_png(
+                narrow.snapshot(),
+                &std::path::PathBuf::from(format!("../../target/preview-editor-find-{suffix}.png")),
+            );
+        }
+        app.prefs.language = AppLanguage::ZhCn;
+        let _ = cpui::i18n::set_language("zh-CN");
+        app.workspace.documents[0].find_query = "message".into();
+        app.workspace.documents[0].find_options = Default::default();
+        app.workspace.documents[0].replacement = "greeting".into();
         app.workspace.documents[0].save_conflict = true;
         app.workspace.documents[0].remote_error =
             Some("远端文件已由其他进程修改；当前编辑内容仍然保留。".into());

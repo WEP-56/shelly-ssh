@@ -83,7 +83,6 @@ terminal-show = 显示终端
 ## 远程代码编辑器
 editor-no-file = 未打开文件
 editor-no-file-desc = 从左侧资源管理器选择文件以进行无 Agent 远程编辑
-editor-run = 在终端中运行
 editor-save = 保存文件 (Ctrl+S)
 editor-ln-col = 行 { $line }，列 { $col }
 
@@ -145,7 +144,6 @@ toast-duplicated = 已复制 { $alias }
 toast-removed = 已移除 { $alias }
 toast-copied = 已复制到剪贴板
 toast-saved-file = 已将 { $file } 保存到 { $host }
-toast-running = 正在终端运行 { $file }
 toast-switched-ide = 已切换到远程 IDE 工作区
 toast-switched-classic = 已返回经典终端视图
 
@@ -187,7 +185,6 @@ files-refresh = 刷新
 files-saving = 正在保存…
 files-saved = 文件已保存到远端
 files-unavailable = 会话不可用或文件队列已满，请重试
-files-save-before-run = 请先保存文件，再在终端运行
 files-discard-title = 放弃未保存的修改？
 files-discard-description = 关闭后将丢失本地修改并取消传输。正在保存的内容可能已经写入远端。
 files-discard-confirm = 放弃并关闭
@@ -217,6 +214,17 @@ editor-find-prev = 上一处
 editor-replace = 替换
 editor-replace-all = 全部替换
 editor-replaced = 已替换 { $count } 处
+editor-find-case = 区分大小写
+editor-find-word = 整词匹配
+editor-find-regex = 正则表达式
+editor-find-regex-help = 正则表达式；支持分组和跨行，不支持环视或反向引用
+editor-find-close = 关闭查找（Esc）
+editor-find-searching = 正在查找…
+editor-find-replacing = 正在准备替换…
+editor-find-count = { $current } / { $count }
+editor-find-limited = 超过 { $count } 处，请缩小范围
+editor-find-invalid = 查找表达式无效
+editor-replace-help = 正则模式支持 $1、{ "${name}" }、\n、\t；字面模式保持原样
 
 terminal-paste = 粘贴
 terminal-find = 搜索终端历史
