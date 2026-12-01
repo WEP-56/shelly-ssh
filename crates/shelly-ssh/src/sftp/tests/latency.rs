@@ -53,7 +53,7 @@ impl Network {
     }
 }
 
-async fn packet(stream: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Vec<u8>> {
+pub(super) async fn packet(stream: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Vec<u8>> {
     let len = stream.read_u32().await?;
     assert!(len <= 256 * 1024);
     let mut bytes = vec![0; len as usize + 4];

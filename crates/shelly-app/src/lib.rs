@@ -615,20 +615,9 @@ impl ShellyApp {
         };
         let id = self.sessions[idx].id.clone();
         let workspace = self.workspace_for_mut(&id);
-        workspace.loading.clear();
-        workspace.opening.clear();
+        workspace.interrupt_remote_work();
         workspace.loaded.clear();
         workspace.error = None;
-        for doc in &mut workspace.documents {
-            doc.saving = false;
-            doc.reloading = false;
-        }
-        for transfer in &mut workspace.transfers {
-            if transfer.result.is_none() {
-                transfer.cancel.cancel();
-                transfer.result = Some(Err("连接已重建，请确认目标文件状态".into()));
-            }
-        }
         let session = &mut self.sessions[idx];
         self.controls.remove(&session.id);
         self.backend_generation += 1;
@@ -752,17 +741,7 @@ impl ShellyApp {
             }
             if matches!(envelope.event, backend::Event::Disconnected) {
                 let workspace = self.workspace_for_mut(&envelope.session_id);
-                workspace.loading.clear();
-                workspace.opening.clear();
-                for doc in &mut workspace.documents {
-                    doc.saving = false;
-                    doc.reloading = false;
-                }
-                for transfer in &mut workspace.transfers {
-                    if transfer.result.is_none() {
-                        transfer.result = Some(Err(t!("files-connection-lost").to_string()));
-                    }
-                }
+                workspace.interrupt_remote_work();
             }
             let Some(session) = self
                 .sessions
@@ -2275,6 +2254,21 @@ mod tests {
             target.snapshot(),
             std::path::Path::new("../../target/preview-editor-conflict.png"),
         );
+        for (language, suffix) in [(AppLanguage::ZhCn, "zh"), (AppLanguage::EnUs, "en")] {
+            app.prefs.language = language;
+            let _ = cpui::i18n::set_language(language.tag());
+            app.workspace.documents[0].begin_save();
+            app.workspace.interrupt_remote_work();
+            for _ in 0..2 {
+                ctx.frame(&mut target, &mut app);
+            }
+            save_snapshot_png(
+                target.snapshot(),
+                &std::path::PathBuf::from(format!(
+                    "../../target/preview-editor-interrupted-{suffix}.png"
+                )),
+            );
+        }
     }
 
     #[test]

@@ -120,17 +120,7 @@ impl Sftp {
             match f(wire.clone()).await {
                 Ok(value) => return Ok(value),
                 Err(error) => {
-                    let broken = error
-                        .chain()
-                        .filter_map(|e| e.downcast_ref::<SftpError>())
-                        .any(|e| match e {
-                            SftpError::Status(s) => matches!(
-                                s.status_code,
-                                StatusCode::NoConnection | StatusCode::ConnectionLost
-                            ),
-                            SftpError::Limited(_) => false,
-                            _ => true,
-                        });
+                    let broken = broken_channel(&error);
                     if broken {
                         let mut cache = self.wire.lock().await;
                         if cache.as_ref().is_some_and(|w| Arc::ptr_eq(w, &wire)) {
@@ -319,11 +309,16 @@ impl Sftp {
                 data.extend_from_slice(&(path.len() as u32).to_be_bytes());
                 data.extend_from_slice(path.as_bytes());
             }
-            match wire.raw.extended("posix-rename@openssh.com", data).await? {
-                Packet::Status(s) if s.status_code == StatusCode::Ok => {}
-                Packet::Status(s) => return Err(SftpError::Status(s).into()),
-                _ => bail!("服务器未确认原子替换"),
-            }
+            let committed = wire
+                .raw
+                .extended("posix-rename@openssh.com", data)
+                .await
+                .and_then(|packet| match packet {
+                    Packet::Status(s) if s.status_code == StatusCode::Ok => Ok(()),
+                    Packet::Status(s) => Err(SftpError::Status(s)),
+                    _ => Err(SftpError::UnexpectedPacket),
+                });
+            confirm_mutation(committed, target)?;
             guard.cleanup = None;
             let saved = read_document(&wire, &original.path)
                 .await
@@ -339,7 +334,7 @@ impl Sftp {
 
     pub async fn create_file(&self, path: &str) -> Result<()> {
         self.perform(false, |wire| async move {
-            RemoteHandle::open(
+            let opened = RemoteHandle::open(
                 wire,
                 path.into(),
                 Some(OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE),
@@ -349,16 +344,17 @@ impl Sftp {
                 },
                 None,
             )
-            .await?
-            .close()
-            .await
+            .await;
+            let mut file = confirm_mutation(opened, path)?;
+            confirm_mutation(file.close().await, path)
         })
         .await
     }
 
     pub async fn mkdir(&self, path: &str) -> Result<()> {
         self.perform(false, |wire| async move {
-            wire.raw
+            let result = wire
+                .raw
                 .mkdir(
                     path,
                     FileAttributes {
@@ -366,15 +362,15 @@ impl Sftp {
                         ..Default::default()
                     },
                 )
-                .await?;
-            Ok(())
+                .await;
+            confirm_mutation(result, path).map(|_| ())
         })
         .await
     }
     pub async fn rename(&self, from: &str, to: &str) -> Result<()> {
         self.perform(false, |wire| async move {
             absent(&wire, to).await?;
-            wire.raw.rename(from, to).await?;
+            confirm_mutation(wire.raw.rename(from, to).await, to)?;
             Ok(())
         })
         .await
@@ -382,12 +378,12 @@ impl Sftp {
     pub async fn remove(&self, path: &str) -> Result<()> {
         self.perform(false, |wire| async move {
             let attrs = wire.raw.lstat(path).await?.attrs;
-            if attrs.file_type().is_dir() {
-                wire.raw.rmdir(path).await?;
+            let result = if attrs.file_type().is_dir() {
+                wire.raw.rmdir(path).await
             } else {
-                wire.raw.remove(path).await?;
-            }
-            Ok(())
+                wire.raw.remove(path).await
+            };
+            confirm_mutation(result, path).map(|_| ())
         })
         .await
     }
@@ -437,7 +433,7 @@ impl Sftp {
             guard.close().await?;
             absent(&wire, remote).await?;
             // SFTP v3 RENAME must fail when newpath already exists.
-            wire.raw.rename(&temp, remote).await?;
+            confirm_mutation(wire.raw.rename(&temp, remote).await, remote)?;
             guard.cleanup = None;
             Ok(())
         })
@@ -497,6 +493,34 @@ impl Sftp {
         })
         .await
     }
+}
+
+fn broken_channel(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|e| e.downcast_ref::<SftpError>())
+        .any(|e| match e {
+            SftpError::Status(s) => matches!(
+                s.status_code,
+                StatusCode::NoConnection | StatusCode::ConnectionLost
+            ),
+            SftpError::Limited(_) => false,
+            _ => true,
+        })
+}
+
+/// The server may already have applied a mutation when its reply is lost. Keep
+/// that distinct from an explicit refusal, and preserve the cause for channel recovery.
+fn confirm_mutation<T, E: Into<anyhow::Error>>(result: Result<T, E>, path: &str) -> Result<T> {
+    result.map_err(Into::into).map_err(|error| {
+        if broken_channel(&error) {
+            error.context(format!(
+                "操作提交结果未确认：{path}；请刷新远端核对后再操作"
+            ))
+        } else {
+            error
+        }
+    })
 }
 
 async fn absent(wire: &Wire, path: &str) -> Result<()> {

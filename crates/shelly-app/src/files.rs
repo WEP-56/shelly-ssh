@@ -165,6 +165,85 @@ mod tests {
         );
         assert_eq!(workspace.documents[0].id, "new");
     }
+
+    #[test]
+    fn interrupted_work_keeps_edits_and_completed_results_with_persistent_errors() {
+        let mut workspace = Workspace::default();
+        workspace.loading.insert("/pending".into());
+        workspace.opening.insert("/opening".into());
+        workspace.documents = vec![
+            document("saving", "original"),
+            document("reloading", "original"),
+            document("idle", "unchanged"),
+        ];
+        workspace.documents[0].insert_text("local ");
+        workspace.documents[0].begin_save();
+        workspace.documents[0].insert_text("newer ");
+        workspace.documents[1].insert_text("keep ");
+        workspace.documents[1].begin_reload();
+        workspace.documents[2].remote_error = Some("previous error".into());
+        for id in 0..3 {
+            workspace.transfers.push(Transfer {
+                id,
+                name: format!("transfer-{id}"),
+                done: 10,
+                total: 20,
+                result: match id {
+                    1 => Some(Ok(())),
+                    2 => Some(Err("original failure".into())),
+                    _ => None,
+                },
+                cancel: tokio_util::sync::CancellationToken::new(),
+            });
+        }
+        workspace.interrupt_remote_work();
+        assert!(workspace.loading.is_empty() && workspace.opening.is_empty());
+        assert_eq!(
+            workspace.documents[0].encode_for_save(),
+            "local newer original"
+        );
+        assert_eq!(workspace.documents[1].encode_for_save(), "keep original");
+        for doc in &workspace.documents[..2] {
+            assert!(doc.is_modified);
+            assert!(!doc.saving && !doc.reloading);
+            assert!(doc.remote_error.is_some());
+        }
+        assert_ne!(
+            workspace.documents[0].remote_error,
+            workspace.documents[1].remote_error
+        );
+        assert_eq!(
+            workspace.documents[2].remote_error.as_deref(),
+            Some("previous error")
+        );
+        assert_eq!(workspace.documents[2].encode_for_save(), "unchanged");
+        assert!(workspace.transfers[0].cancel.is_cancelled());
+        assert!(matches!(workspace.transfers[0].result, Some(Err(_))));
+        assert_eq!(workspace.transfers[0].done, 10);
+        assert_eq!(workspace.transfers[1].result, Some(Ok(())));
+        assert_eq!(
+            workspace.transfers[2].result,
+            Some(Err("original failure".into()))
+        );
+        assert!(!workspace.transfers[1].cancel.is_cancelled());
+        let errors: Vec<_> = workspace
+            .documents
+            .iter()
+            .map(|d| d.remote_error.clone())
+            .collect();
+        // Reconnecting after the loss should keep the original interruption visible.
+        workspace.interrupt_remote_work();
+        assert_eq!(
+            workspace
+                .documents
+                .iter()
+                .map(|d| d.remote_error.clone())
+                .collect::<Vec<_>>(),
+            errors
+        );
+        assert!(workspace.documents[0].undo());
+        assert!(workspace.documents[0].is_modified);
+    }
 }
 impl From<anyhow::Error> for SaveFailure {
     fn from(error: anyhow::Error) -> Self {
@@ -176,6 +255,27 @@ impl From<anyhow::Error> for SaveFailure {
 }
 
 impl Workspace {
+    /// Retire interrupted work while keeping every local edit and completed result.
+    pub fn interrupt_remote_work(&mut self) {
+        self.loading.clear();
+        self.opening.clear();
+        for doc in &mut self.documents {
+            if doc.saving {
+                doc.remote_error = Some(cpui::t!("files-save-unconfirmed").to_string());
+            } else if doc.reloading {
+                doc.remote_error = Some(cpui::t!("files-reload-interrupted").to_string());
+            }
+            doc.saving = false;
+            doc.reloading = false;
+        }
+        for transfer in &mut self.transfers {
+            if transfer.result.is_none() {
+                transfer.cancel.cancel();
+                transfer.result = Some(Err(cpui::t!("files-connection-lost").to_string()));
+            }
+        }
+    }
+
     pub fn finish_reload(
         &mut self,
         doc_id: &str,

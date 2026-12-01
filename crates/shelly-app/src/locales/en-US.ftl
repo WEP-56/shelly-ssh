@@ -224,6 +224,8 @@ terminal-no-match = No matches found
 terminal-clipboard-empty = Clipboard text unavailable or clipboard busy
 
 files-connection-lost = Connection lost. Reconnect and check the destination file.
+files-save-unconfirmed = Connection interrupted; the save result is unconfirmed. Local edits are preserved. Reconnect and check the remote file; you can export a local copy first.
+files-reload-interrupted = Connection interrupted before reloading finished. Local content is preserved. Reconnect and try again.
 
 files-reload = Reload from remote
 files-reload-title = Discard local changes and reload?
@@ -232,4 +234,4 @@ files-reload-confirm = Discard and reload
 files-reload-edited = Edits were made during reload. Local content was kept; review and retry.
 files-reloaded = Latest remote content loaded
 files-conflict = Remote content changed; local edits were kept
-files-save-failed = Remote operation failed; local content was kept
+files-save-failed = Remote operation needs attention; local content was kept

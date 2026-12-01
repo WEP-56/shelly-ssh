@@ -18,6 +18,7 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+mod faults;
 mod latency;
 
 #[derive(Clone)]
@@ -56,8 +57,10 @@ struct Shared {
     opens: Arc<AtomicUsize>,
     reject: bool,
     atomic: bool,
+    reject_publish: bool,
     sudo_password: bool,
     network: Option<Arc<latency::Network>>,
+    faults: Option<Arc<faults::Faults>>,
     read_limit: u32,
     fail_write_at: Option<u64>,
     empty_read: bool,
@@ -74,8 +77,10 @@ impl Default for Shared {
             opens: Default::default(),
             reject: false,
             atomic: true,
+            reject_publish: false,
             sudo_password: false,
             network: None,
+            faults: None,
             read_limit: CHUNK,
             fail_write_at: None,
             empty_read: false,
@@ -317,6 +322,9 @@ impl Handler for Fs {
         self.remove(id, path).await
     }
     async fn rename(&mut self, id: u32, old: String, new: String) -> Result<Status, StatusCode> {
+        if self.shared.reject_publish {
+            return Err(StatusCode::PermissionDenied);
+        }
         let mut nodes = self.shared.nodes.lock().unwrap();
         if nodes.contains_key(&new) {
             return Err(StatusCode::Failure);
@@ -331,6 +339,9 @@ impl Handler for Fs {
         request: String,
         data: Vec<u8>,
     ) -> Result<Packet, StatusCode> {
+        if self.shared.reject_publish {
+            return Err(StatusCode::PermissionDenied);
+        }
         if request != "posix-rename@openssh.com" {
             return Err(StatusCode::OpUnsupported);
         }
@@ -392,7 +403,11 @@ impl server::Handler for Sshd {
         self.shared.opens.fetch_add(1, Ordering::SeqCst);
         session.channel_success(id)?;
         let channel = self.channels.remove(&id).unwrap();
-        latency::serve(channel.into_stream(), self.shared.clone()).await;
+        if self.shared.faults.is_some() {
+            faults::serve(channel, session.handle(), self.shared.clone()).await;
+        } else {
+            latency::serve(channel.into_stream(), self.shared.clone()).await;
+        }
         Ok(())
     }
     async fn exec_request(

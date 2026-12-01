@@ -10,6 +10,8 @@ use std::{
     sync::atomic::AtomicUsize,
 };
 
+mod network;
+
 #[derive(Clone, Default)]
 struct Seen {
     connections: Arc<AtomicUsize>,
@@ -158,6 +160,10 @@ struct Fixture {
     seen: Seen,
     control: SessionControl,
     rx: mpsc::Receiver<Envelope>,
+    host: HostProfile,
+    vault: VaultStore,
+    events: Events,
+    proxy: Option<network::Proxy>,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -165,15 +171,30 @@ impl Drop for Fixture {
     }
 }
 async fn fixture() -> Fixture {
+    fixture_configured(false).await
+}
+
+async fn fixture_configured(with_proxy: bool) -> Fixture {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let host = HostProfile {
+    let proxy = if with_proxy {
+        Some(network::Proxy::new(listener.local_addr().unwrap()).await)
+    } else {
+        None
+    };
+    let mut host = HostProfile {
         alias: "test".into(),
         hostname: "127.0.0.1".into(),
-        port: listener.local_addr().unwrap().port(),
+        port: proxy
+            .as_ref()
+            .map_or(listener.local_addr().unwrap().port(), |p| p.port),
         username: "test".into(),
         auth_method: shelly_domain::AuthMethod::Password,
         ..Default::default()
     };
+    if with_proxy {
+        host.options.keepalive_interval_secs = 1;
+        host.options.keepalive_max = 2;
+    }
     let seen = Seen::default();
     let mut server = Sshd {
         seen: seen.clone(),
@@ -193,19 +214,24 @@ async fn fixture() -> Fixture {
         pending: Arc::new(AtomicBool::new(false)),
         wake: cpui::Waker::new(|| {}),
     };
+    let vault = VaultStore::new_ephemeral();
     let control = SessionControl::start(
         "test".into(),
         7,
-        host,
+        host.clone(),
         vec![],
-        VaultStore::new_ephemeral(),
-        events,
+        vault.clone(),
+        events.clone(),
     );
     let fixture = Fixture {
         task,
         seen,
         control,
         rx,
+        host,
+        vault,
+        events,
+        proxy,
     };
     fixture
         .wait_state(false, 1, ConnectionState::Connected)
@@ -217,6 +243,9 @@ impl Fixture {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 while let Ok(envelope) = self.rx.try_recv() {
+                    if envelope.generation != self.control.generation {
+                        continue;
+                    }
                     if predicate(&envelope.event) {
                         return;
                     }

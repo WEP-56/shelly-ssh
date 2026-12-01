@@ -224,6 +224,8 @@ terminal-no-match = 未找到匹配内容
 terminal-clipboard-empty = 剪贴板无可用文本或暂时被占用
 
 files-connection-lost = 连接已断开，请重连并核对目标文件状态
+files-save-unconfirmed = 连接中断，保存结果未确认。本地内容已保留；请重连后核对远端，可先另存到本地。
+files-reload-interrupted = 连接中断，重新载入未完成。本地内容已保留，请重连后重试。
 
 files-reload = 重新载入远端
 files-reload-title = 放弃本地修改并重新载入？
@@ -232,4 +234,4 @@ files-reload-confirm = 放弃修改并载入
 files-reload-edited = 载入期间又有编辑，已保留本地内容；请确认后重试
 files-reloaded = 已载入远端最新内容
 files-conflict = 远端内容发生变化，本地修改已保留
-files-save-failed = 远端操作失败，本地内容已保留
+files-save-failed = 远端操作需要处理，本地内容已保留
