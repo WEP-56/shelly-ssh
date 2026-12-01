@@ -37,7 +37,7 @@ cargo run
 # 运行全工作区单元测试（含 CPUI Offscreen 无头渲染与 Fluent 多语言静态检查）
 cargo test --workspace
 
-# 构建单文件 Release（静态 C 运行时，当前约 12.62 MiB，已内嵌 icon.png）
+# 构建单文件 Release（静态 C 运行时，当前约 12.63 MiB，已内嵌 icon.png）
 cargo build --release --locked
 
 # 从已提交源码生成便携包（附源码与许可证）

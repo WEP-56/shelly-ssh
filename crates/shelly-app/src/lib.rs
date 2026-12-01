@@ -81,8 +81,15 @@ pub fn run() -> anyhow::Result<()> {
         options = options.icon(bmp);
     }
 
+    let shutdown_vault = vault.clone();
     let app = ShellyApp::from_snapshot(vault, snapshot, icon, false);
-    cpui::run(options, app).map_err(|error| anyhow::anyhow!("{error}"))
+    let result = cpui::run(options, app).map_err(|error| anyhow::anyhow!("{error}"));
+    // The UI is closed now. Network tasks may still own Vault clones, so waiting
+    // for the worker's final Arc alone does not guarantee settings reach disk.
+    shelly_ssh::runtime().block_on(shutdown_vault.flush())?;
+    let errors = shutdown_vault.take_errors();
+    anyhow::ensure!(errors.is_empty(), "配置写入失败：{}", errors.join("; "));
+    result
 }
 
 pub struct ShellyApp {
