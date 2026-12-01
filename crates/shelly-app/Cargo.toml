@@ -26,3 +26,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 png.workspace = true
+russh.workspace = true
+russh-sftp.workspace = true
+rand = "0.10"

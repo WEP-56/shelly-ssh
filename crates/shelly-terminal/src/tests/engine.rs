@@ -20,6 +20,34 @@ fn history_search_wraps_and_url_detection_reads_visible_cells() {
 use crate::keys::{Modifiers, TerminalKey, encode};
 
 #[test]
+fn new_shell_discards_previous_modes_title_and_incomplete_escape() {
+    let term = SharedTerminal::new(GridSize::new(20, 4));
+    term.feed(b"old\x1b]2;old title\x07\x1b[?1049h\x1b[?2004h\x1b[?1003h\x1b[");
+    assert!(
+        term.mode()
+            .contains(TermMode::ALT_SCREEN | TermMode::BRACKETED_PASTE)
+    );
+    term.reset_shell();
+    term.feed(b"new");
+    let view = term.snapshot();
+    assert!(
+        !view
+            .mode
+            .intersects(TermMode::ALT_SCREEN | TermMode::BRACKETED_PASTE | TermMode::MOUSE_MODE)
+    );
+    assert!(view.title.is_empty());
+    assert_eq!(
+        view.cells
+            .iter()
+            .take(3)
+            .map(|c| c.cell.c)
+            .collect::<String>(),
+        "new"
+    );
+    assert_eq!(term.paste("a\nb"), b"a\rb");
+}
+
+#[test]
 fn parses_split_utf8_truecolor_alternate_screen_and_terminal_queries() {
     let term = SharedTerminal::new(GridSize::new(80, 24));
     let bytes = "中".as_bytes();

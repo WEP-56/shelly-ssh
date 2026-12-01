@@ -22,7 +22,7 @@ pub const TAG_TERM_SECONDARY: u32 = 102;
 
 #[derive(Debug, Default)]
 pub struct TerminalActions {
-    pub reconnect: bool,
+    pub reconnect: Option<bool>,
     pub open_quick_connect: bool,
     pub toggle_split: bool,
     pub copy_text: Option<String>,
@@ -268,7 +268,9 @@ pub fn render_bottom_terminal_drawer(
                     if sub.copy_text.is_some() {
                         actions.copy_text = sub.copy_text;
                     }
-                    actions.reconnect |= sub.reconnect;
+                    if sub.reconnect.is_some() {
+                        actions.reconnect = sub.reconnect;
+                    }
                 });
             }
         });

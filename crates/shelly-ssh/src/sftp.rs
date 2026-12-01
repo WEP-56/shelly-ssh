@@ -23,6 +23,10 @@ mod tests;
 const CHUNK: u32 = 32 * 1024;
 pub const EDIT_LIMIT: u64 = 10 * 1024 * 1024;
 
+#[derive(Debug, thiserror::Error)]
+#[error("远端文件已变化，未覆盖；可保留本地副本后重新载入远端内容")]
+pub struct SaveConflict;
+
 #[derive(Debug)]
 pub struct Directory {
     pub path: String,
@@ -69,7 +73,7 @@ impl Sftp {
         let wire = self
             .interaction
             .with_timeout(Duration::from_secs(30), async {
-                let mut guard = PendingChannel(Some(self.handle.channel_open_session().await?));
+                let mut guard = PendingChannel::open(self.handle.clone()).await?;
                 let channel = guard.0.as_mut().unwrap();
                 if self.elevated {
                     sudo::start(channel, &self.alias, &self.interaction).await?;
@@ -248,11 +252,11 @@ impl Sftp {
                 "服务器不支持原子替换，原文件未修改；请先导出本地副本"
             );
             let current = read_document(&wire, &original.path).await?;
-            ensure!(
-                current.resolved_path == original.resolved_path
-                    && current.version == original.version,
-                "远端文件已变化，未覆盖。请重新打开或将修改另存为新文件"
-            );
+            if current.resolved_path != original.resolved_path
+                || current.version != original.version
+            {
+                return Err(SaveConflict.into());
+            }
             let target = &original.resolved_path;
             let temp = remote_join(
                 remote_parent(target),
@@ -304,10 +308,9 @@ impl Sftp {
             }
             guard.close().await?;
             let check = read_document(&wire, &original.path).await?;
-            ensure!(
-                check.resolved_path == original.resolved_path && check.version == original.version,
-                "写入期间远端文件发生变化，原文件未覆盖"
-            );
+            if check.resolved_path != original.resolved_path || check.version != original.version {
+                return Err(SaveConflict.into());
+            }
             let mut data = Vec::new();
             for path in [&temp, target] {
                 data.extend_from_slice(&(path.len() as u32).to_be_bytes());

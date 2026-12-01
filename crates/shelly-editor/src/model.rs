@@ -23,6 +23,10 @@ pub struct EditorDocument {
     pub encoding: Encoding,
     pub remote: Option<shelly_domain::RemoteDocument>,
     pub saving: bool,
+    pub reloading: bool,
+    pub remote_error: Option<String>,
+    pub save_conflict: bool,
+    pub reload_version: Option<u64>,
     pending_save: Option<u64>,
     history: History,
     syntax: RefCell<winc_syntax::Highlighter>,
@@ -31,6 +35,8 @@ pub struct EditorDocument {
     goal_column: Option<usize>,
     pub revision: u64,
     pub dragging: bool,
+    drag_scroll_at: Option<std::time::Duration>,
+    drag_scroll_remainder: [f32; 2],
     pub find_open: bool,
     pub find_query: String,
     pub replacement: String,
@@ -69,6 +75,10 @@ impl EditorDocument {
             encoding: Encoding::Utf8,
             remote: None,
             saving: false,
+            reloading: false,
+            remote_error: None,
+            save_conflict: false,
+            reload_version: None,
             pending_save: None,
             history: History::default(),
             syntax: RefCell::new(winc_syntax::Highlighter::new(language)),
@@ -77,6 +87,8 @@ impl EditorDocument {
             goal_column: None,
             revision: 1,
             dragging: false,
+            drag_scroll_at: None,
+            drag_scroll_remainder: [0.; 2],
             find_open: false,
             find_query: String::new(),
             replacement: String::new(),
@@ -105,8 +117,17 @@ impl EditorDocument {
         self.encoding.encode(&self.encode_for_save())
     }
     pub fn begin_save(&mut self) {
+        self.remote_error = None;
+        self.save_conflict = false;
         self.pending_save = Some(self.history.seal());
         self.saving = true;
+    }
+    pub fn begin_reload(&mut self) {
+        self.reloading = true;
+        self.reload_version = Some(self.history.seal());
+    }
+    pub fn reload_is_current(&self) -> bool {
+        self.reload_version == Some(self.history.version())
     }
     pub fn saved_remote(&mut self, remote: shelly_domain::RemoteDocument) -> anyhow::Result<()> {
         if let Some(version) = self.pending_save.take() {
@@ -303,12 +324,74 @@ impl EditorDocument {
         let pos = self
             .text
             .line_col_to_pos(line.min(self.line_count() - 1), col);
-        self.selection = self
+        let selection = self
             .selection
             .moved_to(movement::snap_to_grapheme(&self.text, pos), extend);
+        if self.selection == selection {
+            return;
+        }
+        self.selection = selection;
         self.goal_column = None;
         self.history.seal();
         self.sync_cursor();
+    }
+
+    pub fn stop_drag(&mut self) {
+        self.dragging = false;
+        self.drag_scroll_at = None;
+        self.drag_scroll_remainder = [0.; 2];
+    }
+
+    /// Follow Winc's time-based edge scrolling: 6–120 rows/cells per second, with a
+    /// 100 ms cap after a delayed frame. The returned flag requests another frame only
+    /// while the pointer is outside an edge that can still scroll.
+    pub fn drag_scroll(
+        &mut self,
+        now: std::time::Duration,
+        outside: [f32; 2],
+        visible: [usize; 2],
+        target_line: usize,
+    ) -> bool {
+        let max_row = self.line_count().saturating_sub(visible[0].max(1));
+        let line = target_line.min(self.line_count() - 1);
+        let max_col = if outside[1] > 0. {
+            self.display_column(line, self.line_char_len(line))
+                .saturating_sub(visible[1].saturating_sub(1))
+        } else {
+            self.scroll_col
+        };
+        let mut offsets = [self.scroll_line, self.scroll_col];
+        let bounds = [max_row, max_col];
+        let elapsed = self
+            .drag_scroll_at
+            .map_or(std::time::Duration::from_secs_f32(1. / 60.), |at| {
+                now.saturating_sub(at)
+            })
+            .min(std::time::Duration::from_millis(100))
+            .as_secs_f32();
+        let mut active = false;
+        for axis in 0..2 {
+            let distance = outside[axis];
+            let can_scroll =
+                distance < 0. && offsets[axis] > 0 || distance > 0. && offsets[axis] < bounds[axis];
+            if !can_scroll {
+                self.drag_scroll_remainder[axis] = 0.;
+                continue;
+            }
+            active = true;
+            let remainder = &mut self.drag_scroll_remainder[axis];
+            if remainder.signum() != distance.signum() {
+                *remainder = 0.;
+            }
+            *remainder += (6. + 6. * distance.abs()).min(120.) * distance.signum() * elapsed;
+            let steps = remainder.trunc() as isize;
+            *remainder -= steps as f32;
+            offsets[axis] = offsets[axis].saturating_add_signed(steps).min(bounds[axis]);
+        }
+        self.drag_scroll_at = active.then_some(now);
+        self.scroll_line = offsets[0];
+        self.scroll_col = offsets[1];
+        active
     }
     pub fn move_horizontal(&mut self, right: bool, extend: bool, word: bool) {
         let pos = if !extend && !self.selection.is_empty() {
@@ -486,6 +569,47 @@ mod tests {
     use super::*;
     fn doc(text: &str) -> EditorDocument {
         EditorDocument::from_remote("d", "f", "s", "test.rs", "/test.rs", text)
+    }
+    #[test]
+    fn drag_scroll_is_time_based_bounded_and_stops_at_edges() {
+        use std::time::Duration;
+        let contents = format!("{}\n", "x".repeat(100)).repeat(200);
+        let simulate = |fps: u32| {
+            let mut d = doc(&contents);
+            for frame in 0..=fps {
+                d.drag_scroll(
+                    Duration::from_secs_f32(frame as f32 / fps as f32),
+                    [1., 1.],
+                    [10, 20],
+                    0,
+                );
+            }
+            (d.scroll_line, d.scroll_col)
+        };
+        let slow = simulate(30);
+        let fast = simulate(120);
+        assert!(slow.0.abs_diff(fast.0) <= 1 && slow.1.abs_diff(fast.1) <= 1);
+        assert!((11..=13).contains(&slow.0));
+        let mut d = doc(&contents);
+        d.drag_scroll(Duration::ZERO, [100., 100.], [10, 20], 0);
+        let before = d.scroll_line;
+        d.drag_scroll(Duration::from_secs(10), [100., 100.], [10, 20], 0);
+        assert!(
+            d.scroll_line - before <= 12,
+            "a delayed frame must not jump through the file"
+        );
+        d.scroll_line = 191;
+        d.scroll_col = 81;
+        assert!(!d.drag_scroll(Duration::from_secs(11), [1., 1.], [10, 20], 0));
+        d.scroll_line = 0;
+        d.scroll_col = 0;
+        assert!(!d.drag_scroll(Duration::from_secs(12), [-1., -1.], [10, 20], 0));
+        let revision = d.revision;
+        d.select_to(0, 0, true);
+        assert_eq!(
+            d.revision, revision,
+            "stationary selection does not invalidate paint"
+        );
     }
     #[test]
     fn grapheme_navigation_selection_and_undo_restore_exact_text() {

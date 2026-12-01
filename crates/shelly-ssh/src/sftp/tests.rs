@@ -522,8 +522,7 @@ async fn multiplexed_lazy_channel_atomic_save_and_conflict() {
         sftp.save_document(&original, b"stale edit")
             .await
             .unwrap_err()
-            .to_string()
-            .contains("变化")
+            .is::<SaveConflict>()
     );
     {
         let mut nodes = fixture.shared.nodes.lock().unwrap();
@@ -534,8 +533,7 @@ async fn multiplexed_lazy_channel_atomic_save_and_conflict() {
         sftp.save_document(&saved, b"new edit")
             .await
             .unwrap_err()
-            .to_string()
-            .contains("变化")
+            .is::<SaveConflict>()
     );
     shell.channel.data(b"still alive".as_slice()).await.unwrap();
     tokio::time::timeout(Duration::from_secs(3), async {

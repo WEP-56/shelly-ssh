@@ -300,7 +300,7 @@ pub fn render(
                         live.engine.clear();
                     }
                     if ui.menu_item(t!("menu-reconnect")).clicked() {
-                        actions.reconnect = true;
+                        actions.reconnect = Some(tag == super::terminal_stage::TAG_TERM_SECONDARY);
                     }
                 });
             }
@@ -350,7 +350,8 @@ pub fn render(
                     }
                     ConnectionState::Disconnected => {
                         if ui.button(t!("terminal-reconnect")).small().clicked() {
-                            actions.reconnect = true;
+                            actions.reconnect =
+                                Some(tag == super::terminal_stage::TAG_TERM_SECONDARY);
                         }
                     }
                     ConnectionState::Connected => {}

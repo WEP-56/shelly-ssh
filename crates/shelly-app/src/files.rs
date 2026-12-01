@@ -32,6 +32,10 @@ pub struct Transfer {
 pub enum FileCommand {
     List(String),
     Open(String),
+    Reload {
+        doc_id: String,
+        path: String,
+    },
     Save {
         doc_id: String,
         original: RemoteDocument,
@@ -65,7 +69,11 @@ pub enum FileEvent {
     },
     Saved {
         doc_id: String,
-        result: Result<RemoteDocument, String>,
+        result: Result<RemoteDocument, SaveFailure>,
+    },
+    Reloaded {
+        doc_id: String,
+        result: Result<EditorDocument, String>,
     },
     Changed {
         parent: String,
@@ -82,8 +90,123 @@ pub enum FileEvent {
         result: Result<(), String>,
     },
 }
+pub struct SaveFailure {
+    pub message: String,
+    pub conflict: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document(id: &str, text: &str) -> EditorDocument {
+        EditorDocument::from_remote(id, "/file.txt", "host", "file.txt", "/file.txt", text)
+    }
+
+    #[test]
+    fn reload_failure_or_new_edits_keep_local_content() {
+        let mut workspace = Workspace::default();
+        workspace.documents.push(document("old", "original"));
+        let doc = &mut workspace.documents[0];
+        doc.insert_text("local ");
+        doc.begin_reload();
+        assert!(
+            workspace
+                .finish_reload("old", Err("offline".into()))
+                .is_err()
+        );
+        assert_eq!(workspace.documents[0].encode_for_save(), "local original");
+        assert!(!workspace.documents[0].reloading);
+        assert!(workspace.documents[0].is_modified);
+
+        let doc = &mut workspace.documents[0];
+        doc.begin_reload();
+        doc.insert_text("newer ");
+        assert!(
+            workspace
+                .finish_reload("old", Ok(document("new", "remote")))
+                .is_err()
+        );
+        assert_eq!(
+            workspace.documents[0].encode_for_save(),
+            "local newer original"
+        );
+        assert_eq!(workspace.documents[0].id, "old");
+        assert!(workspace.documents[0].is_modified);
+    }
+
+    #[test]
+    fn reload_replaces_only_confirmed_document_and_retires_old_identity() {
+        let mut workspace = Workspace {
+            documents: vec![
+                document("old", "one\ntwo\nthree"),
+                document("other", "keep"),
+            ],
+            active_doc_id: "old".into(),
+            ..Default::default()
+        };
+        workspace.documents[0].set_cursor(2, 3);
+        workspace.documents[0].scroll_line = 2;
+        workspace.documents[0].begin_reload();
+        assert!(
+            workspace
+                .finish_reload("old", Ok(document("new", "remote")))
+                .unwrap()
+        );
+        assert_eq!(workspace.active_doc_id, "new");
+        assert_eq!(workspace.documents[0].encode_for_save(), "remote");
+        assert_eq!(workspace.documents[0].cursor_line, 0);
+        assert_eq!(workspace.documents[0].scroll_line, 0);
+        assert_eq!(workspace.documents[1].encode_for_save(), "keep");
+        assert!(
+            !workspace
+                .finish_reload("old", Ok(document("late", "stale")))
+                .unwrap()
+        );
+        assert_eq!(workspace.documents[0].id, "new");
+    }
+}
+impl From<anyhow::Error> for SaveFailure {
+    fn from(error: anyhow::Error) -> Self {
+        Self {
+            conflict: error.is::<shelly_ssh::sftp::SaveConflict>(),
+            message: format!("{error:#}"),
+        }
+    }
+}
 
 impl Workspace {
+    pub fn finish_reload(
+        &mut self,
+        doc_id: &str,
+        result: Result<EditorDocument, String>,
+    ) -> Result<bool, String> {
+        let Some(index) = self.documents.iter().position(|d| d.id == doc_id) else {
+            return Ok(false);
+        };
+        let current = &mut self.documents[index];
+        current.reloading = false;
+        let mut replacement = match result {
+            Ok(doc) => doc,
+            Err(error) => {
+                current.remote_error = Some(error.clone());
+                return Err(error);
+            }
+        };
+        if !current.reload_is_current() {
+            current.remote_error = Some(cpui::t!("files-reload-edited").to_string());
+            return Err(cpui::t!("files-reload-edited").to_string());
+        }
+        replacement.set_cursor(current.cursor_line, current.cursor_col);
+        replacement.scroll_line = current
+            .scroll_line
+            .min(replacement.line_count().saturating_sub(1));
+        if self.active_doc_id == doc_id {
+            self.active_doc_id = replacement.id.clone();
+        }
+        self.documents[index] = replacement;
+        Ok(true)
+    }
     pub fn insert_directory(&mut self, requested: &str, directory: shelly_ssh::sftp::Directory) {
         if self.navigate.as_deref() == Some(requested) {
             self.navigate = None;
@@ -299,6 +422,22 @@ pub async fn run(
                     };
                     FileEvent::Opened { path, result }
                 }
+                FileCommand::Reload { doc_id, path } => {
+                    let result = match sftp.read_document(&path).await {
+                        Ok(remote) => {
+                            let document_id = format!("{id}:{}", uuid::Uuid::new_v4());
+                            let host_id = host_id.clone();
+                            tokio::task::spawn_blocking(move || {
+                                EditorDocument::from_download(document_id, host_id, remote)
+                            })
+                            .await
+                            .map_err(|e| e.to_string())
+                            .and_then(|r| r.map_err(|e| format!("{e:#}")))
+                        }
+                        Err(error) => Err(format!("{error:#}")),
+                    };
+                    FileEvent::Reloaded { doc_id, result }
+                }
                 FileCommand::Save {
                     doc_id,
                     original,
@@ -308,7 +447,7 @@ pub async fn run(
                     result: sftp
                         .save_document(&original, &bytes)
                         .await
-                        .map_err(|e| format!("{e:#}")),
+                        .map_err(SaveFailure::from),
                 },
                 FileCommand::Create { path, directory } => FileEvent::Changed {
                     parent: shelly_domain::remote_parent(&path).into(),

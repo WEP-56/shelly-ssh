@@ -292,6 +292,58 @@ async fn password_split_resize_and_closing_one_channel_keep_the_other_alive() {
 }
 
 #[tokio::test]
+async fn paste_larger_than_ssh_window_is_echoed_in_full_without_blocking_another_shell() {
+    let server = fixture(None, false).await;
+    let session = SshSession::connect(
+        &server.host,
+        &[],
+        VaultStore::new_ephemeral(),
+        interactions(true, Arc::new(AtomicUsize::new(0))),
+    )
+    .await
+    .unwrap();
+    let (primary, mut output) = SshBridge::spawn(
+        session.handle.clone(),
+        session.open_shell(80, 24).await.unwrap(),
+        80,
+        24,
+    );
+    let (secondary, mut second_output) = SshBridge::spawn(
+        session.handle.clone(),
+        session.open_shell(80, 24).await.unwrap(),
+        80,
+        24,
+    );
+    receive(&mut output, b"ready\r\n").await;
+    receive(&mut second_output, b"ready\r\n").await;
+    let payload: Vec<u8> = (0..4 * 1024 * 1024)
+        .map(|i| b'a' + (i % 26) as u8)
+        .collect();
+    primary.input.send(payload.clone()).await.unwrap();
+    let large = async {
+        let mut received = Vec::new();
+        while received.len() < payload.len() {
+            match output.recv().await {
+                Some(ShellOutput::Data(data)) => received.extend(data),
+                other => panic!("unexpected output: {other:?}"),
+            }
+        }
+        assert_eq!(received, payload);
+    };
+    let other_shell = async {
+        for _ in 0..8 {
+            secondary.input.send(b"interactive".to_vec()).await.unwrap();
+            receive(&mut second_output, b"interactive").await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(large, other_shell);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn rejected_or_changed_host_keys_never_send_credentials() {
     let server = fixture(None, false).await;
     let vault = VaultStore::new_ephemeral();

@@ -4,6 +4,7 @@ pub mod bridge;
 pub mod connection;
 pub mod interaction;
 pub mod sftp;
+mod transport;
 
 pub fn runtime() -> &'static tokio::runtime::Runtime {
     static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
@@ -20,3 +21,7 @@ pub fn runtime() -> &'static tokio::runtime::Runtime {
 #[cfg(test)]
 #[path = "tests/connection.rs"]
 mod connection_tests;
+
+#[cfg(test)]
+#[path = "tests/live_linux.rs"]
+mod live_linux_tests;

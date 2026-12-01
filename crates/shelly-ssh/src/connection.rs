@@ -118,7 +118,12 @@ impl SshSession {
             };
             let mut handle = interaction
                 .with_timeout(timeout, async {
-                    Ok(client::connect_stream(Arc::new(config), stream, handler).await?)
+                    Ok(client::connect_stream(
+                        Arc::new(config),
+                        crate::transport::ReadAhead::new(stream),
+                        handler,
+                    )
+                    .await?)
                 })
                 .await
                 .with_context(|| format!("无法连接 {}:{}", hop.hostname, hop.port))?;
@@ -139,7 +144,7 @@ impl SshSession {
 
     pub async fn open_shell(&self, cols: u16, rows: u16) -> Result<Shell> {
         tokio::time::timeout(Duration::from_secs(20), async {
-            let mut guard = PendingChannel(Some(self.handle.channel_open_session().await?));
+            let mut guard = PendingChannel::open(self.handle.clone()).await?;
             let channel = guard.0.as_mut().expect("pending channel");
             let mut initial_output = Vec::new();
             channel
@@ -180,6 +185,23 @@ impl SshSession {
 
 /// russh Channel 本身不在 Drop 时发 Close；握手失败或被取消也要显式收尾。
 pub(crate) struct PendingChannel(pub Option<Channel<Msg>>);
+impl PendingChannel {
+    pub(crate) async fn open(handle: Arc<Handle<SshHandler>>) -> Result<Self> {
+        // russh allocates the channel before waiting for the peer's confirmation.
+        // Keep that wait alive if the caller cancels: a late successful result must
+        // still own a guard, so dropping the detached task's result sends Close.
+        crate::runtime()
+            .spawn(async move {
+                handle
+                    .channel_open_session()
+                    .await
+                    .map(|channel| Self(Some(channel)))
+            })
+            .await
+            .context("SSH 通道创建任务失败")?
+            .map_err(Into::into)
+    }
+}
 impl Drop for PendingChannel {
     fn drop(&mut self) {
         if let Some(channel) = self.0.take() {

@@ -2,7 +2,7 @@
 
 use crate::connection::{Shell, SshHandler};
 use russh::{
-    Channel, ChannelMsg,
+    ChannelMsg, ChannelWriteHalf,
     client::{Handle, Msg},
 };
 use std::{sync::Arc, time::Duration};
@@ -84,46 +84,72 @@ async fn run(
     cancel: CancellationToken,
 ) {
     let Shell {
-        mut channel,
+        channel,
         initial_output,
     } = shell;
-    let work = async {
-        if !initial_output.is_empty() {
-            output.send(ShellOutput::Data(initial_output)).await.ok();
-        }
-        loop {
-            tokio::select! {
-                data=input.recv() => {
-                    let Some(data)=data else {break;};
-                    for chunk in data.chunks(16*1024) {channel.data(chunk).await?;}
-                }
-                change=size.changed() => {
-                    if change.is_err(){break;}
-                    let (cols,rows)=*size.borrow_and_update();
-                    channel.window_change(cols.max(1) as u32,rows.max(1) as u32,0,0).await?;
-                }
-                message=channel.wait() => match message {
-                    Some(ChannelMsg::Data{data}) | Some(ChannelMsg::ExtendedData{data,..}) => {
-                        if output.send(ShellOutput::Data(data.to_vec())).await.is_err(){break;}
-                    }
-                    Some(ChannelMsg::ExitStatus{exit_status}) => {output.send(ShellOutput::Exit(exit_status)).await.ok();}
-                    Some(ChannelMsg::Close) | None => break,
-                    Some(ChannelMsg::ExitSignal{signal_name,..}) => {output.send(ShellOutput::Error(format!("远端进程因 {signal_name:?} 退出"))).await.ok();}
-                    _=>{}
-                },
+    let (mut reader, writer) = channel.split();
+    let send = async {
+        while let Some(data) = input.recv().await {
+            for chunk in data.chunks(16 * 1024) {
+                writer.data_bytes(chunk.to_vec()).await?;
+                // Give transport reads and other channels a scheduling turn during large pastes.
+                tokio::task::yield_now().await;
             }
         }
         Ok::<(), russh::Error>(())
     };
-    tokio::select! {
-        _=cancel.cancelled()=>{},
-        result=work=>if let Err(error)=result {let _=output.try_send(ShellOutput::Error(error.to_string()));}
+    let resize = async {
+        while size.changed().await.is_ok() {
+            let (cols, rows) = *size.borrow_and_update();
+            writer
+                .window_change(cols.max(1) as u32, rows.max(1) as u32, 0, 0)
+                .await?;
+        }
+        Ok::<(), russh::Error>(())
+    };
+    let receive = async {
+        if !initial_output.is_empty() {
+            output.send(ShellOutput::Data(initial_output)).await.ok();
+        }
+        while let Some(message) = reader.wait().await {
+            match message {
+                ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
+                    if output.send(ShellOutput::Data(data.to_vec())).await.is_err() {
+                        break;
+                    }
+                }
+                ChannelMsg::ExitStatus { exit_status } => {
+                    output.send(ShellOutput::Exit(exit_status)).await.ok();
+                }
+                ChannelMsg::Close => break,
+                ChannelMsg::ExitSignal { signal_name, .. } => {
+                    output
+                        .send(ShellOutput::Error(format!(
+                            "远端进程因 {signal_name:?} 退出"
+                        )))
+                        .await
+                        .ok();
+                }
+                _ => {}
+            }
+        }
+        Ok::<(), russh::Error>(())
+    };
+    let result = tokio::select! {
+        biased;
+        _=cancel.cancelled()=>Ok(()),
+        result=receive=>result,
+        result=send=>result,
+        result=resize=>result,
+    };
+    if let Err(error) = result {
+        let _ = output.try_send(ShellOutput::Error(error.to_string()));
     }
-    close_channel(&mut channel).await;
+    close_channel(&writer).await;
     let _ = output.try_send(ShellOutput::Closed);
 }
 
-async fn close_channel(channel: &mut Channel<Msg>) {
+async fn close_channel(channel: &ChannelWriteHalf<Msg>) {
     let _ = tokio::time::timeout(Duration::from_millis(500), async {
         let _ = channel.eof().await;
         let _ = channel.close().await;

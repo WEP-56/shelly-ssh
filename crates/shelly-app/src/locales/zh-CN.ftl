@@ -222,3 +222,14 @@ terminal-paste = 粘贴
 terminal-find = 搜索终端历史
 terminal-no-match = 未找到匹配内容
 terminal-clipboard-empty = 剪贴板无可用文本或暂时被占用
+
+files-connection-lost = 连接已断开，请重连并核对目标文件状态
+
+files-reload = 重新载入远端
+files-reload-title = 放弃本地修改并重新载入？
+files-reload-description = 将读取远端最新内容并替换此文档。本地修改会丢失；可先另存到本地。
+files-reload-confirm = 放弃修改并载入
+files-reload-edited = 载入期间又有编辑，已保留本地内容；请确认后重试
+files-reloaded = 已载入远端最新内容
+files-conflict = 远端内容发生变化，本地修改已保留
+files-save-failed = 远端操作失败，本地内容已保留

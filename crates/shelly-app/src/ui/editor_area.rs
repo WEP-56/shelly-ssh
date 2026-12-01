@@ -23,6 +23,7 @@ pub struct EditorActions {
     pub select_doc: Option<String>,
     pub close_doc: Option<String>,
     pub export_doc: Option<String>,
+    pub reload_doc: Option<String>,
     pub save_doc: Option<String>,
     pub run_in_terminal: Option<String>,
 }
@@ -186,6 +187,18 @@ pub fn render_remote_editor_area(
 
                     ui.row().gap(4).items_center().children(|ui| {
                         if ui
+                            .button(t!("files-reload"))
+                            .icon(IconName::Refresh)
+                            .ghost()
+                            .small()
+                            .icon_only()
+                            .tooltip(t!("files-reload"))
+                            .disabled(active_doc.saving || active_doc.reloading)
+                            .clicked()
+                        {
+                            actions.reload_doc = Some(active_id.clone());
+                        }
+                        if ui
                             .button(t!("files-export"))
                             .icon(IconName::Download)
                             .ghost()
@@ -226,6 +239,36 @@ pub fn render_remote_editor_area(
 
             // 2. 面包屑路径与状态栏
             let doc = &mut documents[active_idx];
+            if let Some(error) = &doc.remote_error {
+                ui.column()
+                    .w_fill()
+                    .gap(4)
+                    .p(6)
+                    .bg(theme.muted)
+                    .children(|ui| {
+                        ui.text(if doc.save_conflict {
+                            t!("files-conflict")
+                        } else {
+                            t!("files-save-failed")
+                        })
+                        .font_medium()
+                        .text_sm();
+                        ui.text(error).text_sm().muted();
+                        ui.row().gap(6).children(|ui| {
+                            if ui.button(t!("files-export")).small().clicked() {
+                                actions.export_doc = Some(doc.id.clone());
+                            }
+                            if ui
+                                .button(t!("files-reload"))
+                                .small()
+                                .disabled(doc.saving || doc.reloading)
+                                .clicked()
+                            {
+                                actions.reload_doc = Some(doc.id.clone());
+                            }
+                        });
+                    });
+            }
             ui.row()
                 .w_fill()
                 .px(12)
@@ -250,6 +293,9 @@ pub fn render_remote_editor_area(
                         ui.text(doc.encoding.label()).text_sm().mono().muted();
                         if doc.saving {
                             ui.text(t!("files-saving")).text_sm().muted();
+                        }
+                        if doc.reloading {
+                            ui.text(t!("files-loading")).text_sm().muted();
                         }
                         ui.text(doc.line_ending.label()).text_sm().mono().muted();
                         ui.text(t!(
@@ -366,6 +412,11 @@ pub fn render_remote_editor_area(
                     .floor()
                     .max(1.0) as usize;
 
+                if modal_open {
+                    doc.stop_drag();
+                    return;
+                }
+
                 // 鼠标滚轮滚动代码视图
                 if canvas.hovered() && ui.input().scroll.abs() > 0.1 {
                     let delta_lines = (ui.input().scroll / 28.0).round() as isize;
@@ -379,10 +430,6 @@ pub fn render_remote_editor_area(
                     }
                 }
 
-                if modal_open {
-                    doc.dragging = false;
-                    return;
-                }
                 let shift = ui.input().shift;
                 let command = ui.input().command;
                 let visible_cells =
@@ -393,31 +440,50 @@ pub fn render_remote_editor_area(
                         .max(0) as usize;
                 }
                 let start_drag = canvas.hovered() && ui.input().pressed;
+                if ui.input().released || ui.input().cancel || !ui.input().down {
+                    doc.stop_drag();
+                }
                 if start_drag || (doc.dragging && ui.input().down) {
                     if start_drag {
+                        doc.stop_drag();
                         ui.focus(&canvas);
                     }
                     if let Some((px, py)) = ui.pointer() {
-                        let line = (doc.scroll_line
-                            + ((py - box_rect.y - EDITOR_PAD_TOP).max(0.) / LINE_HEIGHT) as usize)
-                            .min(doc.line_count() - 1);
+                        let row = (py - box_rect.y - EDITOR_PAD_TOP) / LINE_HEIGHT;
+                        let column =
+                            (px - box_rect.x - GUTTER_WIDTH - EDITOR_PAD_LEFT) / cell_width;
+                        let edge_distance = |position: f32, count: usize| {
+                            if position < 0. {
+                                position
+                            } else {
+                                (position - count as f32).max(0.)
+                            }
+                        };
+                        let row_at_pointer =
+                            row.clamp(0., visible_rows.saturating_sub(1) as f32) as usize;
+                        if !start_drag
+                            && doc.drag_scroll(
+                                ui.elapsed(),
+                                [
+                                    edge_distance(row, visible_rows),
+                                    edge_distance(column, visible_cells),
+                                ],
+                                [visible_rows, visible_cells],
+                                doc.scroll_line + row_at_pointer,
+                            )
+                        {
+                            ui.request_repaint();
+                        }
+                        let line = (doc.scroll_line + row_at_pointer).min(doc.line_count() - 1);
                         let cell = doc.scroll_col
-                            + ((px - box_rect.x - GUTTER_WIDTH - EDITOR_PAD_LEFT).max(0.)
-                                / cell_width)
-                                .round() as usize;
+                            + column.clamp(0., visible_cells as f32).round() as usize;
                         let col = doc.column_at_cell(line, cell);
                         doc.select_to(line, col, if start_drag { shift } else { true });
                         doc.dragging = true;
                     }
                 }
-                if ui.input().released || ui.input().cancel || !ui.input().down {
-                    doc.dragging = false;
-                }
 
                 // 键盘编辑与快捷键
-                if modal_open {
-                    return;
-                }
                 let mut edited = false;
                 if let Some(ime) = ui.ime_on(&canvas)
                     && !ime.text().is_empty()
@@ -524,6 +590,7 @@ pub fn render_remote_editor_area(
                     actions.save_doc = Some(doc.id.clone());
                 }
                 if edited {
+                    doc.stop_drag();
                     doc.ensure_cursor_visible(visible_rows);
                     doc.ensure_column_visible(visible_cells);
                 }

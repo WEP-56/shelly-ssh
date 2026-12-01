@@ -344,6 +344,15 @@ impl SharedTerminal {
         engine.term.clear_screen(ClearMode::Saved);
         self.bump();
     }
+    /// A new shell must not inherit an unfinished escape sequence or mouse/alternate-screen mode.
+    pub fn reset_shell(&self) {
+        let mut engine = self.inner.lock().expect("terminal mutex");
+        engine.parser = Processor::new();
+        engine.term.reset_state();
+        engine.title.clear();
+        while engine.events.try_recv().is_ok() {}
+        self.bump();
+    }
     pub fn select(&self, row: usize, col: usize, start: bool, semantic: bool, right_half: bool) {
         let mut engine = self.inner.lock().expect("terminal mutex");
         let point = Point::new(

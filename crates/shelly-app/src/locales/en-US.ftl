@@ -222,3 +222,14 @@ terminal-paste = Paste
 terminal-find = Search terminal history
 terminal-no-match = No matches found
 terminal-clipboard-empty = Clipboard text unavailable or clipboard busy
+
+files-connection-lost = Connection lost. Reconnect and check the destination file.
+
+files-reload = Reload from remote
+files-reload-title = Discard local changes and reload?
+files-reload-description = Reads the latest remote content and replaces this document. Export a local copy first to keep your edits.
+files-reload-confirm = Discard and reload
+files-reload-edited = Edits were made during reload. Local content was kept; review and retry.
+files-reloaded = Latest remote content loaded
+files-conflict = Remote content changed; local edits were kept
+files-save-failed = Remote operation failed; local content was kept

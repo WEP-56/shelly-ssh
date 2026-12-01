@@ -17,6 +17,7 @@ pub fn modal_open(ui: &cpui::Ui<'_>) -> bool {
         "files-discard",
         "files-operation",
         "files-quit",
+        "files-reload",
     ]
     .into_iter()
     .any(|id| ui.is_dialog_open(id))

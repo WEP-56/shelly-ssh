@@ -118,6 +118,7 @@ pub struct ShellyApp {
     workspace_id: String,
     workspaces: HashMap<String, files::Workspace>,
     pending_close: Option<(String, Option<String>)>,
+    pending_reload: Option<(String, String)>,
     file_form: Option<files::FileForm>,
     pending_upload: Option<(String, String)>,
     pending_download: Option<(String, String)>,
@@ -139,6 +140,35 @@ pub struct ShellyApp {
 }
 
 impl ShellyApp {
+    fn reload_document(&mut self, ui: &mut Ui<'_>, session_id: &str, doc_id: &str) {
+        let workspace = self.workspace_for_mut(session_id);
+        let Some(doc) = workspace.documents.iter().find(|d| d.id == doc_id) else {
+            return;
+        };
+        if doc.saving || doc.reloading {
+            return;
+        }
+        let command = files::FileCommand::Reload {
+            doc_id: doc.id.clone(),
+            path: doc.remote_path.clone(),
+        };
+        if self
+            .controls
+            .get(session_id)
+            .is_some_and(|c| c.files(command))
+        {
+            if let Some(doc) = self
+                .workspace_for_mut(session_id)
+                .documents
+                .iter_mut()
+                .find(|d| d.id == doc_id)
+            {
+                doc.begin_reload();
+            }
+        } else {
+            ui.toast(t!("files-unavailable")).danger();
+        }
+    }
     fn save_window(&mut self) {
         if let Some(window) = &self.native_window {
             if window_state::capture(window, &mut self.prefs.window)
@@ -339,8 +369,21 @@ impl ShellyApp {
                             }
                         }
                         Err(error) => {
-                            ui.toast(error).danger();
+                            doc.remote_error = Some(error.message.clone());
+                            doc.save_conflict = error.conflict;
+                            ui.toast(error.message).danger();
                         }
+                    }
+                }
+            }
+            files::FileEvent::Reloaded { doc_id, result } => {
+                match workspace.finish_reload(&doc_id, result) {
+                    Ok(true) => {
+                        ui.toast(t!("files-reloaded")).success();
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        ui.toast(error).danger();
                     }
                 }
             }
@@ -461,6 +504,7 @@ impl ShellyApp {
             },
             workspaces: HashMap::new(),
             pending_close: None,
+            pending_reload: None,
             file_form: None,
             pending_upload: None,
             pending_download: None,
@@ -577,6 +621,7 @@ impl ShellyApp {
         workspace.error = None;
         for doc in &mut workspace.documents {
             doc.saving = false;
+            doc.reloading = false;
         }
         for transfer in &mut workspace.transfers {
             if transfer.result.is_none() {
@@ -690,6 +735,35 @@ impl ShellyApp {
                 self.receive_files(ui, &envelope.session_id, event);
                 continue;
             }
+            if let backend::Event::State {
+                secondary, epoch, ..
+            }
+            | backend::Event::PaneError {
+                secondary, epoch, ..
+            } = &envelope.event
+            {
+                if self
+                    .controls
+                    .get(&envelope.session_id)
+                    .is_none_or(|c| c.pane_epoch(*secondary) != *epoch)
+                {
+                    continue;
+                }
+            }
+            if matches!(envelope.event, backend::Event::Disconnected) {
+                let workspace = self.workspace_for_mut(&envelope.session_id);
+                workspace.loading.clear();
+                workspace.opening.clear();
+                for doc in &mut workspace.documents {
+                    doc.saving = false;
+                    doc.reloading = false;
+                }
+                for transfer in &mut workspace.transfers {
+                    if transfer.result.is_none() {
+                        transfer.result = Some(Err(t!("files-connection-lost").to_string()));
+                    }
+                }
+            }
             let Some(session) = self
                 .sessions
                 .iter_mut()
@@ -703,7 +777,9 @@ impl ShellyApp {
                     envelope.generation,
                     request,
                 )),
-                backend::Event::State { secondary, state } => {
+                backend::Event::State {
+                    secondary, state, ..
+                } => {
                     let pane = if secondary {
                         session.secondary.as_mut()
                     } else {
@@ -713,8 +789,14 @@ impl ShellyApp {
                         pane.connection_state = state;
                     }
                 }
+                backend::Event::Disconnected => {
+                    session.primary.connection_state = ConnectionState::Disconnected;
+                    if let Some(pane) = &mut session.secondary {
+                        pane.connection_state = ConnectionState::Disconnected;
+                    }
+                }
                 backend::Event::Latency(ms) => session.host.latency_ms = ms,
-                backend::Event::Error(message) => {
+                backend::Event::Error(message) | backend::Event::PaneError { message, .. } => {
                     ui.toast(message).danger();
                 }
                 _ => {}
@@ -829,7 +911,7 @@ impl ShellyApp {
             return;
         };
         if !self.demo {
-            if doc.saving {
+            if doc.saving || doc.reloading {
                 return;
             }
             if let Some(original) = doc.remote.clone() {
@@ -1565,6 +1647,18 @@ impl App for ShellyApp {
 
         // 若有任何弹窗开启，暂停顶栏 HTCAPTION，以便点击顶部遮罩正常关闭弹窗
         if ui
+            .alert_dialog("files-reload", t!("files-reload-title"))
+            .description(t!("files-reload-description"))
+            .cancel(t!("common-cancel"))
+            .confirm(t!("files-reload-confirm"))
+            .danger()
+            .confirmed()
+        {
+            if let Some((session, doc)) = self.pending_reload.take() {
+                self.reload_document(ui, &session, &doc);
+            }
+        }
+        if ui
             .alert_dialog("files-discard", t!("files-discard-title"))
             .description(t!("files-discard-description"))
             .cancel(t!("common-cancel"))
@@ -1644,10 +1738,25 @@ impl App for ShellyApp {
         if title_actions.toggle_split || term_actions.toggle_split || modal_actions.toggle_split {
             self.toggle_split_active();
         }
-        if term_actions.reconnect
+        if let Some(secondary) = term_actions.reconnect
             && let Some(index) = self.active_session_index()
         {
-            self.connect_session(index);
+            if self
+                .controls
+                .get(&self.sessions[index].id)
+                .is_some_and(|c| c.restart(secondary))
+            {
+                let pane = if secondary {
+                    self.sessions[index].secondary.as_mut()
+                } else {
+                    Some(&mut self.sessions[index].primary)
+                };
+                if let Some(pane) = pane {
+                    pane.connection_state = ConnectionState::Connecting;
+                }
+            } else {
+                self.connect_session(index);
+            }
         }
         if title_actions.toggle_sftp || modal_actions.toggle_sftp {
             if ide_mode {
@@ -1829,6 +1938,19 @@ impl App for ShellyApp {
         }
 
         // 编辑器动作
+        if let Some(doc_id) = editor_actions.reload_doc {
+            if self
+                .workspace
+                .documents
+                .iter()
+                .any(|d| d.id == doc_id && d.is_modified)
+            {
+                self.pending_reload = Some((self.active_session_id.clone(), doc_id));
+                ui.open_dialog("files-reload");
+            } else {
+                self.reload_document(ui, &self.active_session_id.clone(), &doc_id);
+            }
+        }
         if let Some(doc_id) = editor_actions.export_doc
             && let Some(doc) = self.workspace.documents.iter().find(|d| d.id == doc_id)
         {
@@ -2020,6 +2142,7 @@ fn update_file_content_in_tree(
 mod tests {
     use cpui::{Context, Offscreen, Shortcut};
     use shelly_domain::AppearanceMode;
+    use std::time::{Duration, Instant};
 
     use super::*;
 
@@ -2142,6 +2265,62 @@ mod tests {
             target.snapshot(),
             std::path::Path::new("../../target/preview-winc-editor.png"),
         );
+        app.workspace.documents[0].save_conflict = true;
+        app.workspace.documents[0].remote_error =
+            Some("远端文件已由其他进程修改；当前编辑内容仍然保留。".into());
+        for _ in 0..2 {
+            ctx.frame(&mut target, &mut app);
+        }
+        save_snapshot_png(
+            target.snapshot(),
+            std::path::Path::new("../../target/preview-editor-conflict.png"),
+        );
+    }
+
+    #[test]
+    fn editor_drag_extends_selection_while_pointer_waits_outside_viewport() {
+        let mut target = Offscreen::new(1080., 680., 1.).unwrap();
+        let mut ctx = Context::new(paper_theme(true));
+        let mut app = ShellyApp::new_for_test();
+        app.sessions[0].ide_mode = true;
+        app.workspace.documents = vec![EditorDocument::from_remote(
+            "d",
+            "f",
+            "h",
+            "a.txt",
+            "/a.txt",
+            &"hello world\n".repeat(200),
+        )];
+        app.workspace.active_doc_id = "d".into();
+        let start = Instant::now();
+        ctx.input.time = Some(start);
+        for _ in 0..2 {
+            ctx.frame(&mut target, &mut app);
+        }
+        ctx.input.pointer = Some((700., 200.));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        ctx.frame(&mut target, &mut app);
+        assert!(app.workspace.documents[0].dragging);
+        let anchor = app.workspace.documents[0].selection.anchor;
+        for frame in 1..=10 {
+            ctx.input.time = Some(start + Duration::from_millis(frame * 100));
+            ctx.input.pointer = Some((700., 660.));
+            ctx.input.down = true;
+            ctx.frame(&mut target, &mut app);
+        }
+        let doc = &app.workspace.documents[0];
+        assert!(doc.scroll_line > 20);
+        assert_eq!(doc.selection.anchor, anchor);
+        assert!(doc.selected_text().lines().count() > 20);
+        let scroll = doc.scroll_line;
+        ctx.input.released = true;
+        ctx.input.down = false;
+        ctx.frame(&mut target, &mut app);
+        ctx.input.time = Some(start + Duration::from_secs(2));
+        ctx.frame(&mut target, &mut app);
+        assert!(!app.workspace.documents[0].dragging);
+        assert_eq!(app.workspace.documents[0].scroll_line, scroll);
     }
 
     #[test]
