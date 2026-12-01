@@ -1,0 +1,101 @@
+[package]
+name = "cpui"
+description = "An immediate-mode UI framework rendered on the CPU: small, light on memory and independent of the GPU."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["gui", "ui", "immediate-mode", "software-rendering", "cjk"]
+categories = ["gui"]
+
+[dependencies]
+cpui-render.workspace = true
+cpui-icons.workspace = true
+winit.workspace = true
+unicode-segmentation.workspace = true
+unicode-bidi.workspace = true
+sys-locale.workspace = true
+# Accessibility.
+accesskit.workspace = true
+accesskit_winit.workspace = true
+png = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
+icu_segmenter = { workspace = true, optional = true }
+fluent-bundle = { workspace = true, optional = true }
+fluent-syntax = { workspace = true, optional = true }
+fluent-langneg = { workspace = true, optional = true }
+unic-langid = { workspace = true, optional = true }
+
+[features]
+default = []
+# PNG decoding (`Bitmap::from_png`).
+png = ["dep:png"]
+# JPEG decoding (`Bitmap::from_jpeg`).
+jpeg = ["dep:zune-jpeg"]
+# Wraps Thai, Lao, Khmer and Myanmar between words; without it, anywhere between characters.
+# Their dictionaries add about 1.1 MB to the program.
+word-break = ["dep:icu_segmenter"]
+# Translations of the application's text in Fluent files (`cpui::i18n`, `t!`).
+i18n = ["dep:fluent-bundle", "dep:fluent-syntax", "dep:fluent-langneg", "dep:unic-langid"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+# `Date::today` reads the local date with the C library's `localtime_r`.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2.workspace = true
+
+# Clipboard and file dialogs: Win32 on Windows. Other Unix desktops use X11 for the clipboard
+# (x11rb, already a softbuffer dependency) and zenity or kdialog for dialogs.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# System bar and keyboard insets are read through JNI.
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+
+[target.'cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))'.dependencies]
+x11rb.workspace = true
+
+# The browser: the page's canvas, clock, clipboard and console.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Navigator", "Window", "console"] }
+# The browser's languages.
+sys-locale = { workspace = true, features = ["js"] }
+
+[[example]]
+name = "i18n"
+required-features = ["i18n"]
+
+[dev-dependencies]
+png.workspace = true
+accesskit_consumer.workspace = true
+
+[lints]
+workspace = true

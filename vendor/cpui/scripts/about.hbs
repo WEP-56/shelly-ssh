@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Third-party licenses</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 46rem; margin: 3rem auto; padding: 0 1rem; font: 14px/1.6 system-ui, sans-serif; }
+  h1 { font-size: 1.5rem; } h2 { font-size: 1.1rem; margin-top: 2.5rem; }
+  ul { padding-left: 1.25rem; }
+  pre { white-space: pre-wrap; font-size: 12px; padding: 1rem; border-radius: 6px; background: color-mix(in srgb, currentColor 6%, transparent); }
+</style>
+</head>
+<body>
+<h1>Third-party licenses</h1>
+<p>The live examples on this site run CPUI compiled to WebAssembly. They include the following
+crates and fonts, whose licenses require these notices.</p>
+<h2>Overview</h2>
+<ul>
+{{#each overview}}<li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+{{/each}}
+<li><a href="#fonts">SIL Open Font License 1.1</a> (fonts)</li>
+</ul>
+{{#each licenses}}
+<h2 id="{{id}}">{{name}}</h2>
+<p>Used by:</p>
+<ul>
+{{#each used_by}}<li><a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a></li>
+{{/each}}
+</ul>
+<pre>{{text}}</pre>
+{{/each}}
+<h2 id="fonts">SIL Open Font License 1.1</h2>
+<p>Inter, Geist Mono, Noto Sans SC, Noto Sans Arabic and Noto Sans Hebrew. The Noto fonts are
+subset to the characters the examples use.</p>
+<!-- fonts -->
+</body>
+</html>

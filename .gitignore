@@ -1,53 +1,8 @@
-# Local reference material
-example/
-.claude/
-
-# Dependencies
-node_modules/
-
-# Frontend build
-dist/
-.vite/
-node_modules/.vite/
-
-# Rust
-src-tauri/target/
-src-tauri/gen/
-
-# Bundles
-*.app
-*.dmg
-*.deb
-*.rpm
-*.msi
-*.msix
-*.AppImage
-*.exe
-*.zip
-*.tar.gz
-
-# IDE
-.vscode/settings.json
-.idea/
-
-# OS
+/target/
+/data/
+/example/
+/fronted-example/node_modules/
+/fronted-example/dist/
+*.pdb
+*.ilk
 .DS_Store
-Thumbs.db
-
-# Secrets
-.env
-.env.local
-.env.*.local
-
-# Temp
-gen_index.py
-shelly_v3.html
-*.log
-*.tmp
-
-# Local development notes
-docs/agent-terminal-implementation.md
-docs/development-plan.md
-docs/phase3-ops-test-matrix.md
-docs
-handover.md

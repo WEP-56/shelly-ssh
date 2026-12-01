@@ -1,0 +1,16 @@
+[package]
+name = "shelly"
+description = "Shelly — Windows 原生 Rust SSH / SFTP 与轻量 Remote IDE 客户端。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+default-run = "shelly"
+
+[dependencies]
+shelly-app.workspace = true
+shelly-win32.workspace = true
+cpui.workspace = true
+
+[build-dependencies]
+png.workspace = true

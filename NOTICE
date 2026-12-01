@@ -1,0 +1,32 @@
+Shelly
+
+Except where otherwise stated, Shelly is licensed under the GNU General
+Public License, version 3 only (GPL-3.0-only). See LICENSE for the full text.
+This program is distributed without any warranty; see sections 15 and 16
+of that license.
+
+Winc-derived Windows integration
+
+Portions of crates/shelly-win32/src/lib.rs are adapted from
+crates/winc-app/src/windows/touch.rs in DEEIX-AI/Winc. The local reference
+checkout used for this import is commit
+54717e6cc8f8dda670865df9bc976c5506d1efdb.
+Shelly adapts the window hit-test state and window subclass integration
+for its own CPUI application. The upstream notice is preserved below:
+
+    winc
+    Copyright 2026 Chenyme and DEEIX AI
+
+    This product is licensed under the GNU General Public License, version 3
+    or (at your option) any later version. See the LICENSE file for the full
+    license text. Versions before 0.2.0 were released under the Apache License,
+    Version 2.0.
+
+    Website: https://winc.si
+    Source: https://github.com/DEEIX-AI/Winc
+
+Vendored CPUI and assets
+
+vendor/cpui is licensed under Apache-2.0. Its original LICENSE, NOTICE,
+TRADEMARKS.md and individual font licenses are retained in that directory.
+Shelly's local framework adaptations are described in vendor/cpui/PATCHES.md.

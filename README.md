@@ -1,181 +1,69 @@
-<p align="center">
-  <img src="image/logo.png" alt="Shelly logo" width="120" />
-</p>
+<div align="center">
+  <img src="./icon.png" width="96" alt="Shelly Icon" />
+  <h1>Shelly</h1>
+  <p><b>Windows 优先的纯原生 Rust 轻量 SSH / SFTP 客户端，内置点击变幻的轻量 Remote IDE 工作区。</b></p>
+</div>
 
-<h1 align="center">Shelly SSH</h1>
+---
 
-<p align="center">
-  A polished desktop SSH workspace for terminal sessions, remote files, command workflows, and supervised AI assistance.
-</p>
+## 分支说明
 
-## Screenshots
+- `main`：当前 Rust + CPUI 原生版本，代码来自 `Shelly-Project`。
+- [`old`](https://github.com/WEP-56/shelly-ssh/tree/old)：迁移前的 Tauri 版本，保留原有代码、提交历史及许可证。
 
-<table>
-  <tr>
-    <td><img src="image/image1.png" alt="Shelly screenshot 1" /></td>
-    <td><img src="image/image2.png" alt="Shelly screenshot 2" /></td>
-    <td><img src="image/image3.png" alt="Shelly screenshot 3" /></td>
-  </tr>
-  <tr>
-    <td><img src="image/image4.png" alt="Shelly screenshot 4" /></td>
-    <td><img src="image/image5.png" alt="Shelly screenshot 5" /></td>
-    <td><img src="image/image6.png" alt="Shelly screenshot 6" /></td>
-  </tr>
-  <tr>
-    <td><img src="image/image7.png" alt="Shelly screenshot 7" /></td>
-    <td><img src="image/image8.png" alt="Shelly screenshot 8" /></td>
-    <td><img src="image/image9.png" alt="Shelly screenshot 9" /></td>
-  </tr>
-</table>
+当前原生版本已完成 M1 界面与交互基座，终端和远程文件使用演示数据；真实 SSH / SFTP、加密 Vault 和远程编辑后端按 M2–M4 路线图接入。
 
-## What It Is
+## 项目定位与设计哲学
 
-Shelly is a Tauri 2 desktop SSH client built with React, TypeScript, Rust, xterm.js, russh, russh-sftp, SQLite, and the Windows credential store through `keyring`.
+- **100% 原生编译，零 WebView / 零 GPU 负担**：前端采用 **[CPUI](https://github.com/DEEIX-AI/cpui)**（从桌面编辑器 [Winc](https://github.com/DEEIX-AI/Winc) 剥离的纯 CPU 光栅化立即模式 UI 框架），空闲 0% CPU、~28MB 内存、冷启动 <100ms、单文件数 MB。
+- **温润无分割线色块设计**：提供 **Paper（暖白档案纸）** 与 **Obsidian（深墨黑）** 两套主题，搭配 Windows 11 无边框一体化顶栏（支持原生拖拽与 Snap Layouts 分屏吸附）。
+- **单连接多通道 SSH 后端**：复用成熟开源方案（`russh` + `russh-sftp` + `alacritty_terminal`），主终端、分屏终端、SFTP 文件树与远程代码编辑器共享同一条已认证 SSH 会话，支持 `~/.ssh/config` 导入、Windows OpenSSH Agent / Pageant、ProxyJump 多级跳板机、SOCKS5 代理及 `sudo` SFTP 提权。
+- **一键变幻 Remote IDE 模式（免远端安装 Agent）**：点击 SFTP 面板上的 `IDE` 按钮或按 `Ctrl+I`，原左侧主机栏保持不变，右侧文件树平滑移入左列，右上方展开多标签语法高亮代码编辑器（基于 `winc-core` + `winc-syntax`），右下方变为可拖拽高度的集成终端，远程文件秒开秒存且原终端会话不断连。
 
-The app is designed around a compact operations workspace:
+### 交互原型预览
 
-- A persistent device sidebar for saved SSH targets.
-- A high-performance xterm.js SSH terminal with live theme and terminal setting updates.
-- A right-side SFTP workspace for browsing, previewing, uploading, downloading, renaming, creating, and deleting remote files.
-- A bottom panel that can switch between a local PowerShell terminal and Shelly Agent.
-- A command palette, command history, snippets, custom themes, and update management.
+| 经典终端模式（Paper 纸白 + 墨黑终端） | 经典终端模式（Obsidian 深色） | 点击变幻：Remote IDE 模式 |
+| :---: | :---: | :---: |
+| ![Main Light](./fronted-example/main-light.png) | ![Main Night](./fronted-example/main-night.png) | ![Remote IDE](./fronted-example/remote-ide.png) |
 
-## Design
+---
 
-### Desktop Shell
-
-Shelly uses Tauri as the desktop container and keeps the UI in React. The frontend state is centralized in `zustand`, while durable application data is stored through Rust commands backed by SQLite. Secrets such as saved SSH passwords and AI provider keys are written through the platform credential API when available, with a local encrypted-cache fallback path handled by the backend.
-
-The interface is intentionally dense and utility-first. Devices stay on the left, contextual work stays on the right, and terminals remain the center of the workflow. Most panels can be opened, resized, or hidden without tearing down active sessions.
-
-### SSH Sessions
-
-SSH is implemented in Rust with `russh`. The frontend talks to the backend through Tauri commands and event streams:
-
-- SSH output is streamed into xterm.js.
-- Terminal resize and input are sent back to the active SSH session.
-- Host key verification uses `known_hosts` handling with configurable unknown-host and changed-key behavior.
-- Keepalive, connection timeout, default auth, post-connect behavior, and automatic reconnect are configurable.
-- Recent SSH terminal output is saved locally per device and can be restored visually on the next connection.
-
-### Remote Files
-
-The file dock uses `russh-sftp` and a job queue model. File operations emit progress updates back to the UI, so long-running transfers and recursive operations stay visible and cancellable where supported.
-
-Supported remote file workflows include:
-
-- Directory browsing with cached expanded state per device.
-- File preview.
-- Upload and download with conflict policy choices.
-- Recursive folder upload/download.
-- Create file, create folder, rename, and delete.
-- Drag-oriented remote interactions.
-- Destructive actions require confirmation.
-
-### Agent Workflow
-
-Shelly Agent is a supervised SSH assistant, not an autonomous shell runner. It keeps conversation state in SQLite and binds conversations to SSH session snapshots where available.
-
-The agent workflow is built around explicit user control:
-
-- Providers are configurable in Settings.
-- OpenAI Responses and Claude Messages provider shapes are supported.
-- Commands proposed by the model require approval.
-- Interactive commands are handed off to the main SSH terminal, with the user completing prompts manually.
-- Agent sessions are persisted and can be managed or deleted from the Model settings page.
-
-### Customization
-
-Shelly includes built-in themes and user-defined custom themes. Custom themes can control UI colors, terminal colors, background image, and terminal background opacity. Terminal behavior is also configurable:
-
-- Font family, font size, and line height.
-- Cursor style and blink.
-- Scrollback.
-- Terminal padding.
-- Bell behavior.
-- Copy on selection.
-- Right-click paste.
-- Right-click word selection.
-
-### Updates
-
-The About page includes GitHub release update checks. Shelly compares the current version against the latest GitHub release tag, selects a matching Windows installer asset, downloads it with progress, opens the installer, and exits only after the installer process is confirmed started. Automatic update checks are available but disabled by default.
-
-## Main Features
-
-- Multi-session SSH device management.
-- Password and private-key authentication.
-- Host key verification and known-host management.
-- Configurable keepalive, timeout, reconnect, and post-connect behavior.
-- xterm.js remote terminal and local PowerShell panel.
-- Session content restore prompt for recent SSH output.
-- VS Code-style SFTP file dock with transfer jobs.
-- Command palette, command history, and snippets.
-- Shelly Agent with approval-gated command execution.
-- Agent session persistence and deletion.
-- Built-in themes, custom themes, and terminal settings.
-- About page with GitHub release update flow.
-- English and Simplified Chinese UI text.
-
-## Tech Stack
-
-- Desktop: Tauri 2
-- Frontend: React 18, TypeScript, Vite
-- State: Zustand
-- Terminal: xterm.js
-- Backend: Rust, Tokio
-- SSH/SFTP: russh, russh-keys, russh-sftp
-- Local terminal: portable-pty
-- Storage: rusqlite with bundled SQLite
-- Credentials: keyring
-- Updates: GitHub Releases through reqwest
-
-## Development
-
-Prerequisites:
-
-- Node.js 22+
-- Rust stable
-- Windows WebView2 runtime
-
-Install dependencies:
+## 快速编译与运行（M1 基座已就绪）
 
 ```powershell
-npm ci
+# 开发模式运行（已开启依赖级 opt-level=2，软件光栅化满帧流畅）
+cargo run
+
+# 运行全工作区单元测试（含 CPUI Offscreen 无头渲染与 Fluent 多语言静态检查）
+cargo test --workspace
+
+# 构建单文件极小体积 Release 包（约 4.5 MB，已内嵌多尺寸高清 icon.png）
+cargo build --release
 ```
 
-Run the frontend Vite dev server:
+---
 
-```powershell
-npm run dev
-```
+## 仓库现有资产与开工文档导航
 
-Run the Tauri app for integration testing:
+### 现有资产与参考目录
+- [`crates/`](./crates/)：8 个分层 Workspace Crates（`shelly-domain` / `vault` / `ssh` / `terminal` / `editor` / `win32` / `app` / `shelly`），M1 完整 CPUI 界面与无边框顶栏已落地。
+- [`vendor/cpui/`](./vendor/cpui/)：打好 Windows 无边框阴影与窗口控制补丁的 CPUI 引擎（改动清单见 [`PATCHES.md`](./vendor/cpui/PATCHES.md)）。
+- `example/`：已克隆好的上游参考源码（`cpui`、`Winc`、`winssh-pro`，供推进 M2~M4 后端时直接提取）。
+- [`icon.png`](./icon.png)：应用主图标设计源文件（1254×1254 PNG，已在 `crates/shelly/build.rs` 自动编译嵌入 `shelly.exe`）。
+- [`fronted-example/`](./fronted-example/)：使用 React + TypeScript 搭建的高保真交互预览与 CPUI 主题规范真源。
 
-```powershell
-npm run dev:tauri
-npx tauri dev
-```
+### 直接开工设计文档（`docs/`）
+1. **[`docs/01-research-and-decisions.md`](./docs/01-research-and-decisions.md)**  
+   **技术调研与选型报告**：`cpui` (+ `Winc`) vs `gpui-kit` 源码级对比，以及 `winssh-pro` / `oxideterm` / `russh` / `alacritty_terminal` 后端开源复用选型决策。
+2. **[`docs/02-architecture-and-workspace.md`](./docs/02-architecture-and-workspace.md)**  
+   **系统架构与 Workspace 规范**：8 个分层 Crate 目录结构、可直接拷贝的根 `Cargo.toml`、CPUI 主线程 ↔ Tokio 后台无锁通信模型、ProxyJump/Agent 机制与本地加密 SQLite Vault 表结构。
+3. **[`docs/03-frontend-ui-and-ide-mode.md`](./docs/03-frontend-ui-and-ide-mode.md)**  
+   **前端实现与 Remote IDE 规范**：原型组件到 `cpui` API 的 1:1 映射表、Paper/Obsidian 主题代码、Windows 无边框顶栏 ~45 行补丁 + Winc `WM_NCHITTEST` 复用、终端网格与语法高亮编辑器自绘细节、Classic ↔ IDE 变幻状态机。
+4. **[`docs/04-implementation-roadmap.md`](./docs/04-implementation-roadmap.md)**  
+   **直接开工路线图与提取清单**：开工前准备命令、从 `cpui` / `Winc` / `winssh-pro` 提取的具体文件路径映射、M1–M5 阶段验收标准（DoD）与 Windows 开发避坑清单。
 
-Build and check:
+## 开源协议
 
-```powershell
-npm run build
-cd src-tauri
-cargo check
-```
+除另有声明的第三方代码与资源外，Shelly 采用 **GNU General Public License v3.0（`GPL-3.0-only`）**，完整协议见 [`LICENSE`](./LICENSE)。
 
-## Release
-
-Windows release packaging is handled by GitHub Actions when a version tag is pushed:
-
-```powershell
-git tag v0.3.0
-git push origin v0.3.0
-```
-
-The workflow creates a draft GitHub Release with Windows artifacts. Shelly's built-in updater reads the latest release from GitHub, compares tags semantically, downloads the matching installer, launches it, and exits the app after the installer process starts.
-
-## License
-
-MIT
+`vendor/cpui` 保留其原有 Apache-2.0 [`LICENSE`](./vendor/cpui/LICENSE)、[`NOTICE`](./vendor/cpui/NOTICE) 与字体许可证；Winc 派生的 Windows 顶栏实现及上游版权说明见根目录 [`NOTICE`](./NOTICE)。第三方依赖按各自许可证发布。

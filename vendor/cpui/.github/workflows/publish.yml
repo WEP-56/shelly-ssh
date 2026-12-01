@@ -1,0 +1,86 @@
+# Publishing a release uploads its crates to crates.io, in dependency order: cpui-icons,
+# cpui-render, then cpui. Crates whose version is on crates.io already are skipped, so a failed run
+# can be repeated.
+#
+# Authentication uses crates.io trusted publishing: the job exchanges its GitHub OIDC token for a
+# short-lived crates.io token, and the repository stores no secret. Each crate must list this
+# repository and this workflow as a trusted publisher in its crates.io settings, which requires the
+# crate to exist, so the first version of a crate is published by hand.
+
+name: Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, such as v0.1.1
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  crates:
+    name: crates.io
+    # crates.io trusts this repository alone to publish, so a fork's release has nothing to upload.
+    if: github.repository == 'DEEIX-AI/cpui'
+    runs-on: ubuntu-latest
+    # Required reviewers can be set on this environment in the repository settings.
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Version matches the tag
+        id: version
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Cargo.toml has $version, the tag is $TAG."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Crates not yet published
+        id: pending
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          pending=""
+          for crate in cpui-icons cpui-render cpui; do
+            status="$(curl -s -o /dev/null -w '%{http_code}' \
+              -A "cpui-release (https://github.com/$GITHUB_REPOSITORY)" \
+              "https://crates.io/api/v1/crates/$crate/$VERSION")"
+            if [ "$status" = 200 ]; then
+              echo "$crate $VERSION is published already"
+            else
+              pending="$pending -p $crate"
+            fi
+          done
+          echo "args=$pending" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.pending.outputs.args != ''
+
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: steps.pending.outputs.args != ''
+        id: auth
+
+      - name: Publish
+        if: steps.pending.outputs.args != ''
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          ARGS: ${{ steps.pending.outputs.args }}
+        run: cargo publish $ARGS

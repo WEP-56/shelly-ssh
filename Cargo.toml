@@ -1,0 +1,87 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/shelly"]
+exclude = ["fronted-example", "example", "vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+authors = ["Shelly"]
+
+[workspace.dependencies]
+# Shelly 分层内部 Crates（依赖方向严格自下而上：domain -> vault/ssh/terminal/editor/win32 -> app -> shelly）
+shelly-domain = { path = "crates/shelly-domain" }
+shelly-vault = { path = "crates/shelly-vault" }
+shelly-ssh = { path = "crates/shelly-ssh" }
+shelly-terminal = { path = "crates/shelly-terminal" }
+shelly-editor = { path = "crates/shelly-editor" }
+shelly-win32 = { path = "crates/shelly-win32" }
+shelly-app = { path = "crates/shelly-app" }
+
+# CPUI 原生 CPU 渲染框架（含本地无边框窗口句柄薄补丁，详见 vendor/cpui/PATCHES.md）
+cpui = { path = "vendor/cpui/crates/cpui", features = ["png", "i18n"] }
+cpui-render = { path = "vendor/cpui/crates/cpui-render" }
+cpui-icons = { path = "vendor/cpui/crates/cpui-icons" }
+winit = "0.30"
+png = "0.18"
+
+# 基础序列化与错误处理
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+
+# Windows 原生系统接口（无边框顶栏 WM_NCHITTEST、Win11 吸附、DWM 防闪烁遮蔽）
+[workspace.dependencies.windows-sys]
+version = "0.59"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Console",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# ============================================================================
+# M2 ~ M4 后端阶段直接启用的依赖（参考 example/winssh-pro 与 docs/02 文档解开即可）：
+# tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "io-util", "fs", "macros"] }
+# tokio-util = { version = "0.7", features = ["rt", "compat"] }
+# tokio-socks = "0.5"
+# russh = { version = "0.65", default-features = false, features = ["aws-lc-rs", "rsa"] }
+# russh-sftp = "3"
+# ssh-key = { version = "0.7.0-rc.11", features = ["encryption"] }
+# ssh2-config = "0.5"
+# aws-lc-rs = { version = "1.16", features = ["prebuilt-nasm"] }
+# alacritty_terminal = "0.25"
+# rusqlite = { version = "0.34", features = ["bundled"] }
+# chacha20poly1305 = "0.10"
+# argon2 = "0.5"
+# zeroize = { version = "1.8", features = ["derive"] }
+# ============================================================================
+
+# Debug 模式下优化底层渲染与依赖库，保证软件光栅化在开发期依然满帧丝滑，同时保持业务 crate 秒级增量编译
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev.package.cpui-render]
+opt-level = 2
+
+[profile.dev.package.cpui]
+opt-level = 2
+
+[profile.release]
+opt-level = 2
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

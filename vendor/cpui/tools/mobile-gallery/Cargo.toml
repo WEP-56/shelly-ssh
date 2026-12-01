@@ -1,0 +1,19 @@
+[package]
+name = "cpui-mobile-gallery"
+description = "The component gallery as an Android and an iOS app, with the projects that package it. Not published."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "cpui_gallery"
+# A shared library for Android, which loads it by name; a static one for iOS, which Xcode links.
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+cpui.workspace = true
+
+[lints]
+workspace = true

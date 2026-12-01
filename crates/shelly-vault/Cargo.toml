@@ -1,0 +1,13 @@
+[package]
+name = "shelly-vault"
+description = "Shelly 本地持久化与凭据库：M1 提供便携/本地配置读写，M2 升级为 SQLite + DPAPI/ChaCha20-Poly1305。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+shelly-domain.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

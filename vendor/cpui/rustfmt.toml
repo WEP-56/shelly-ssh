@@ -1,0 +1,3 @@
+edition = "2024"
+# Builder chains are the shape of interface code here: keep them on one line when they fit.
+chain_width = 80

@@ -1,0 +1,64 @@
+# The Xcode project of the gallery, for XcodeGen: `xcodegen generate` writes
+# `CpuiGallery.xcodeproj`, which is not kept in the repository.
+name: CpuiGallery
+
+options:
+  deploymentTarget:
+    # CPUI's minimum.
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    # Where the build phase below leaves the Rust library.
+    RUST_LIBRARY_DIR: $(TARGET_TEMP_DIR)/rust
+    # Set your team to run on a device or upload: Xcode then signs and provisions the app.
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  CpuiGallery:
+    type: application
+    platform: iOS
+    sources:
+      - main.c
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: CPUI Gallery
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        # An empty launch screen: the app draws its first frame at once.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.cpui.gallery
+        TARGETED_DEVICE_FAMILY: "1,2"
+        LIBRARY_SEARCH_PATHS: $(RUST_LIBRARY_DIR)
+        # The Rust library, and what `cargo rustc -- --print native-static-libs` says it needs.
+        OTHER_LDFLAGS:
+          - -lcpui_gallery
+          - -liconv
+          - -framework UIKit
+          - -framework Foundation
+          - -framework CoreFoundation
+          - -framework CoreGraphics
+          - -framework CoreText
+          - -framework QuartzCore
+          - -framework IOSurface
+        # The build phase runs Cargo, which reads and writes outside the project.
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+    preBuildScripts:
+      - name: Build the Rust library
+        script: '"$SRCROOT/build-rust.sh"'
+        # Cargo decides what is out of date.
+        basedOnDependencyAnalysis: false

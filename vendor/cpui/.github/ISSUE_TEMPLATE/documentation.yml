@@ -1,0 +1,18 @@
+name: Documentation
+description: A mistake, a gap or an unclear passage in the guides, the API reference or the website.
+labels: ["documentation"]
+body:
+  - type: input
+    id: where
+    attributes:
+      label: Page or item
+      description: A link to the page, or the name of the type or method.
+      placeholder: https://cpui.io/guides/layout/
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong or missing
+    validations:
+      required: true

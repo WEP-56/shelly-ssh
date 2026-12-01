@@ -1,0 +1,80 @@
+# Every merge into `main` is a release: tag the version in Cargo.toml as `v<version>` and open a
+# draft GitHub release whose notes are that version's section of CHANGELOG.md. Publishing the draft
+# is a human step, and it starts publish.yml, which uploads the crates to crates.io.
+#
+# A push whose version is already tagged on another commit fails, because the version was not
+# raised; the "Release version" check on pull requests into `main` stops that before the merge.
+# When the tag already points at this commit (a retry, or a release tagged by hand), only the
+# draft is created if it is missing.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Pushes are handled one at a time, so a later push sees the tag an earlier one created.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    name: Tag and draft
+    # Only main of this repository is released: a fork would tag and draft its own copy.
+    if: github.repository == 'DEEIX-AI/cpui' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Version
+        id: version
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          [ -n "$version" ] || { echo "::error::No version in [workspace.package]."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            tagged="$(git rev-list -n 1 "$TAG")"
+            if [ "$tagged" != "$GITHUB_SHA" ]; then
+              echo "::error::$TAG is already released. Raise the version in Cargo.toml."
+              exit 1
+            fi
+            echo "$TAG already points at this commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "CPUI ${TAG#v}"
+          git push origin "refs/tags/$TAG"
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "A release for $TAG exists already"
+            exit 0
+          fi
+          # The notes are the version's section of the changelog, without its heading.
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { next }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for $VERSION."; exit 1; }
+          gh release create "$TAG" --draft --verify-tag --title "CPUI $VERSION" --notes-file notes.md

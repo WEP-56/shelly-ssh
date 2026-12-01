@@ -1,0 +1,93 @@
+# Pull request rules that need no build:
+# - "Commit messages": the title and every commit subject use `type: subject` in printable ASCII,
+#   as described in CONTRIBUTING.md.
+# - "Release source": a pull request into `main` comes from `dev` of this repository.
+# - "Release version": a pull request into `main` carries a version that is not tagged yet.
+
+name: Commits
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: commits-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  messages:
+    name: Commit messages
+    runs-on: ubuntu-latest
+    env:
+      # In the C locale, [[:graph:]] and [[:print:]] match printable ASCII only.
+      LC_ALL: C
+      PATTERN: '^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9-]+\))?: [[:graph:]][[:print:]]*$'
+      # Subjects that Git and GitHub write themselves.
+      EXEMPT: '^(Merge |Revert "|fixup! |squash! |amend! )'
+      HINT: >-
+        Use "type: subject" in printable ASCII, for example "fix: keep the caret after undo".
+        Types: build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [[ "$TITLE" =~ $PATTERN || "$TITLE" =~ $EXEMPT ]]; then exit 0; fi
+          echo "::error title=Invalid pull request title::$TITLE"
+          echo "$HINT"
+          exit 1
+
+      - name: Commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          status=0
+          while IFS= read -r line; do
+            subject="${line#* }"
+            if [[ "$subject" =~ $PATTERN || "$subject" =~ $EXEMPT ]]; then continue; fi
+            echo "::error title=Invalid commit subject::${line%% *} $subject"
+            status=1
+          done < <(git log --no-merges --format='%h %s' "$BASE..$HEAD")
+          [ "$status" = 0 ] || echo "$HINT"
+          exit "$status"
+
+  release:
+    name: Release source and version
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Source branch
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$HEAD_REF" != dev ] || [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::Pull requests into main come from dev of this repository."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Version not yet released
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            echo "::error::v$version is already released. Raise the version in Cargo.toml."
+            exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version."
+            exit 1
+          fi
+          echo "Releasing $version"

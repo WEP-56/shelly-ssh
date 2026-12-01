@@ -1,0 +1,10 @@
+[package]
+name = "shelly-terminal"
+description = "Shelly 终端状态与网格缓冲层（M1 提供等宽网格交互模型，M2 对接 alacritty_terminal）。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+shelly-domain.workspace = true

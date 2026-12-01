@@ -1,0 +1,11 @@
+[package]
+name = "shelly-domain"
+description = "Shelly 领域模型：主机配置、路由代理、远程文件节点、文档与界面偏好设置。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

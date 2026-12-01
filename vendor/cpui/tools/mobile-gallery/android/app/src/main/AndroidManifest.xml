@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:label="CPUI Gallery"
+        android:extractNativeLibs="false">
+
+        <!-- CPUI's own activity: the plain NativeActivity gets keys but no composed text. -->
+        <activity
+            android:name="dev.cpui.CpuiActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
+            android:windowSoftInputMode="adjustResize">
+            <!-- The library to load, without its `lib` prefix and `.so` suffix. -->
+            <meta-data android:name="android.app.lib_name" android:value="cpui_gallery" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

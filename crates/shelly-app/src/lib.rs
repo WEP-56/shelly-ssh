@@ -1,0 +1,1121 @@
+//! Shelly 原生桌面应用主体（基于 CPUI CPU 光栅化引擎）。
+//!
+//! 本模块完整落地了 M1 的全部核心交互基座：
+//! 1. Windows 无边框一体化顶栏 (`NativeTitlebar` + `shelly-win32::WindowInput` `WM_NCHITTEST` 原生拖拽/边缘缩放)；
+//! 2. `Paper`（暖白宣纸）与 `Obsidian`（曜石深黑）双主题及 `Sumi Ink` / `Archival Paper` 终端表面；
+//! 3. `Classic Shell` 经典终端视图 ↔ `Remote IDE` 类 VS Code 远程开发工作区的一键无缝变幻；
+//! 4. 基于 `Ui::custom` + `Frame::cell_char` + `Canvas::ime()` 的自绘等宽终端与词法高亮远程编辑器；
+//! 5. 完整离线单元测试覆盖（`Offscreen` 头模式渲染校验）。
+
+pub mod i18n;
+pub mod theme;
+pub mod ui;
+
+use std::collections::HashMap;
+
+use cpui::{App, Bitmap, Edges, Frame, Locale, Options, Rect, Shortcut, ToastPosition, Ui, t};
+use shelly_domain::{
+    AppLanguage, AuthMethod, HostProfile, HostStatus, RemoteFile, RemoteFileKind, RouteConfig,
+    SnippetItem, UserPreferences, demo_host_files, find_remote_file,
+};
+use shelly_editor::EditorDocument;
+use shelly_terminal::{PaneSlot, SessionTab};
+use shelly_vault::{VaultSnapshot, VaultStore};
+use shelly_win32::{WindowHitTest, WindowInput};
+
+use crate::i18n::install_translations;
+use crate::theme::{obsidian_theme, paper_theme, terminal_palette, to_cpui_appearance};
+use crate::ui::editor_area::{
+    TAG_REMOTE_EDITOR, paint_remote_editor, render_remote_editor_area,
+};
+use crate::ui::host_rail::render_host_rail;
+use crate::ui::modals::{
+    DIALOG_HOST_EDITOR, DIALOG_PALETTE, DIALOG_PREFERENCES, DIALOG_REMOVE_HOST, HostFormState,
+    PrefsTab, render_modals,
+};
+use crate::ui::sftp_box::render_sftp_box;
+use crate::ui::terminal_stage::{
+    TAG_TERM_PRIMARY, TAG_TERM_SECONDARY, paint_terminal_pane, render_bottom_terminal_drawer,
+    render_terminal_stage,
+};
+use crate::ui::titlebar::{TITLEBAR_HEIGHT, TitlebarProps, render_titlebar};
+
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../icon.png");
+
+/// 启动 Shelly 桌面主窗口。
+pub fn run() -> Result<(), cpui::Error> {
+    let vault = VaultStore::open_default();
+    let snapshot = vault.load();
+    let prefs = snapshot.preferences.clone();
+
+    install_translations(prefs.language);
+
+    let light = paper_theme(prefs.compact);
+    let dark = obsidian_theme(prefs.compact);
+    let locale = match prefs.language {
+        AppLanguage::ZhCn => Locale::zh_cn(),
+        AppLanguage::EnUs => Locale::en(),
+    };
+    let icon = Bitmap::from_png(APP_ICON_PNG).ok();
+
+    let mut options = Options::new("Shelly")
+        .size(980, 640)
+        .min_size(720, 460)
+        .decorations(false)
+        .themes(light, dark)
+        .appearance(to_cpui_appearance(prefs.appearance))
+        .locale(locale);
+    if let Some(bmp) = icon.clone() {
+        options = options.icon(bmp);
+    }
+
+    let app = ShellyApp::from_snapshot(vault, snapshot, icon);
+    cpui::run(options, app)
+}
+
+pub struct ShellyApp {
+    vault: VaultStore,
+    app_icon: Option<Bitmap>,
+    win32_input: Option<WindowInput>,
+    hit_rects: Vec<Rect>,
+
+    pub hosts: Vec<HostProfile>,
+    pub snippets: Vec<SnippetItem>,
+    pub prefs: UserPreferences,
+
+    pub sessions: Vec<SessionTab>,
+    pub active_session_id: String,
+    next_seq: u64,
+
+    /// 每台主机的远端文件树缓存（M3 接入真实 `SftpSession` 后由异步事件填充）。
+    pub host_files: HashMap<String, Vec<RemoteFile>>,
+    pub selected_file_id: Option<String>,
+    pub documents: Vec<EditorDocument>,
+    pub active_doc_id: String,
+
+    pub host_filter: String,
+    pub bottom_term_collapsed: bool,
+
+    // 模态框表单与游标状态
+    pub palette_query: String,
+    pub palette_cursor: usize,
+    pub host_form: HostFormState,
+    pub prefs_tab: PrefsTab,
+    pub pending_remove_host_id: Option<String>,
+}
+
+impl ShellyApp {
+    pub fn new_for_test() -> Self {
+        let vault = VaultStore::new_ephemeral();
+        let snapshot = VaultSnapshot::default();
+        install_translations(snapshot.preferences.language);
+        Self::from_snapshot(vault, snapshot, None)
+    }
+
+    pub fn from_snapshot(
+        vault: VaultStore,
+        snapshot: VaultSnapshot,
+        app_icon: Option<Bitmap>,
+    ) -> Self {
+        let hosts = snapshot.hosts;
+        let snippets = snapshot.snippets;
+        let prefs = snapshot.preferences;
+
+        let mut sessions = Vec::new();
+        if let Some(first) = hosts.first() {
+            sessions.push(SessionTab::new(first, 1));
+        }
+        if let Some(fourth) = hosts.get(3) {
+            sessions.push(SessionTab::new(fourth, 2));
+        }
+        let active_session_id = sessions
+            .first()
+            .map(|s| s.id.clone())
+            .unwrap_or_default();
+
+        let mut host_files = HashMap::new();
+        for h in &hosts {
+            host_files.insert(h.id.clone(), demo_host_files(&h.id));
+        }
+
+        // 预置打开 `compose.yaml` 与 `deploy.sh`，切入 Remote IDE 模式即可立即体验编辑与语法高亮
+        let mut documents = Vec::new();
+        if let Some(first_host) = hosts.first()
+            && let Some(tree) = host_files.get(&first_host.id)
+        {
+            for target_id in ["f-compose", "f-deploy"] {
+                if let Some((file, full_path)) = find_remote_file(tree, target_id, "")
+                    && let Some(content) = &file.content
+                {
+                    documents.push(EditorDocument::from_remote(
+                        format!("doc-{target_id}"),
+                        &file.id,
+                        &first_host.id,
+                        &file.name,
+                        full_path,
+                        content,
+                    ));
+                }
+            }
+        }
+        let active_doc_id = documents
+            .first()
+            .map(|d| d.id.clone())
+            .unwrap_or_default();
+
+        Self {
+            vault,
+            app_icon,
+            win32_input: None,
+            hit_rects: Vec::with_capacity(16),
+            hosts,
+            snippets,
+            prefs,
+            sessions,
+            active_session_id,
+            next_seq: 3,
+            host_files,
+            selected_file_id: Some("f-compose".into()),
+            documents,
+            active_doc_id,
+            host_filter: String::new(),
+            bottom_term_collapsed: false,
+            palette_query: String::new(),
+            palette_cursor: 0,
+            host_form: HostFormState::new_blank(),
+            prefs_tab: PrefsTab::Window,
+            pending_remove_host_id: None,
+        }
+    }
+
+    fn persist_state(&self) {
+        let snap = VaultSnapshot {
+            hosts: self.hosts.clone(),
+            snippets: self.snippets.clone(),
+            preferences: self.prefs.clone(),
+        };
+        let _ = self.vault.save(&snap);
+    }
+
+    fn next_id(&mut self) -> u64 {
+        let id = self.next_seq;
+        self.next_seq += 1;
+        id
+    }
+
+    pub fn active_session_index(&self) -> Option<usize> {
+        self.sessions
+            .iter()
+            .position(|s| s.id == self.active_session_id)
+            .or_else(|| (!self.sessions.is_empty()).then_some(0))
+    }
+
+    pub fn active_host(&self) -> Option<&HostProfile> {
+        let idx = self.active_session_index()?;
+        let host_id = &self.sessions[idx].host_id;
+        self.hosts.iter().find(|h| &h.id == host_id)
+    }
+
+    pub fn open_or_focus_host(&mut self, host_id: &str, force_new_tab: bool) {
+        if !force_new_tab
+            && let Some(existing) = self.sessions.iter().find(|s| s.host_id == host_id)
+        {
+            self.active_session_id = existing.id.clone();
+            return;
+        }
+        let Some(host) = self.hosts.iter().find(|h| h.id == host_id).cloned() else {
+            return;
+        };
+        let seq = self.next_id();
+        let sess = SessionTab::new(&host, seq);
+        self.active_session_id = sess.id.clone();
+        self.sessions.push(sess);
+        self.host_files
+            .entry(host.id.clone())
+            .or_insert_with(|| demo_host_files(&host.id));
+    }
+
+    pub fn close_session(&mut self, session_id: &str) {
+        if self.sessions.len() <= 1 {
+            return;
+        }
+        if let Some(idx) = self.sessions.iter().position(|s| s.id == session_id) {
+            self.sessions.remove(idx);
+            if self.active_session_id == session_id {
+                let fallback = idx.saturating_sub(1).min(self.sessions.len() - 1);
+                self.active_session_id = self.sessions[fallback].id.clone();
+            }
+        }
+    }
+
+    pub fn toggle_split_active(&mut self) {
+        let Some(idx) = self.active_session_index() else {
+            return;
+        };
+        let host_id = self.sessions[idx].host_id.clone();
+        if let Some(host) = self.hosts.iter().find(|h| h.id == host_id).cloned() {
+            self.sessions[idx].toggle_split(&host);
+        }
+    }
+
+    pub fn set_ide_mode(&mut self, ui: &mut Ui<'_>, enable: bool) {
+        let Some(idx) = self.active_session_index() else {
+            return;
+        };
+        if self.sessions[idx].ide_mode == enable {
+            return;
+        }
+        self.sessions[idx].ide_mode = enable;
+        if enable {
+            // 若当前窗口较窄且未最大化，自动舒展到舒适的 IDE 宽度
+            let (w, h) = ui.window_size();
+            if w < 1040.0 || h < 660.0 {
+                ui.request_inner_size(w.max(1080.0), h.max(680.0));
+            }
+            ui.toast(t!("toast-switched-ide"));
+        } else {
+            ui.toast(t!("toast-switched-classic"));
+        }
+    }
+
+    pub fn toggle_ide_mode(&mut self, ui: &mut Ui<'_>) {
+        let current = self
+            .active_session_index()
+            .is_some_and(|i| self.sessions[i].ide_mode);
+        self.set_ide_mode(ui, !current);
+    }
+
+    pub fn open_remote_file_by_id(&mut self, file_id: &str) {
+        self.selected_file_id = Some(file_id.to_string());
+        if let Some(existing) = self.documents.iter().find(|d| d.file_id == file_id) {
+            self.active_doc_id = existing.id.clone();
+            return;
+        }
+        let Some(host) = self.active_host().cloned() else {
+            return;
+        };
+        let (found_id, found_name, full_path, raw) = {
+            let Some(tree) = self.host_files.get(&host.id) else {
+                return;
+            };
+            let Some((file, full_path)) = find_remote_file(tree, file_id, "") else {
+                return;
+            };
+            if file.is_dir() {
+                return;
+            }
+            let raw = file
+                .content
+                .clone()
+                .unwrap_or_else(|| format!("# {}\n", file.name));
+            (file.id.clone(), file.name.clone(), full_path, raw)
+        };
+        let seq = self.next_id();
+        let doc_id = format!("doc-{found_id}-{seq}");
+        let doc = EditorDocument::from_remote(
+            &doc_id,
+            &found_id,
+            &host.id,
+            &found_name,
+            full_path,
+            &raw,
+        );
+        self.active_doc_id = doc_id;
+        self.documents.push(doc);
+    }
+
+    fn save_document(&mut self, ui: &mut Ui<'_>, doc_id: &str) {
+        let Some(doc) = self.documents.iter_mut().find(|d| d.id == doc_id) else {
+            return;
+        };
+        let encoded = doc.encode_for_save();
+        let file_id = doc.file_id.clone();
+        let doc_name = doc.name.clone();
+        let host_id = doc.host_id.clone();
+        doc.mark_saved();
+
+        // 同步回内存远端文件树（M4 阶段在此处投递 `BackendCommand::SaveRemoteFile` 写回 SFTP）
+        if let Some(tree) = self.host_files.get_mut(&host_id) {
+            update_file_content_in_tree(tree, &file_id, encoded);
+        }
+        let host_alias = self
+            .hosts
+            .iter()
+            .find(|h| h.id == host_id)
+            .map_or("remote", |h| h.alias.as_str())
+            .to_owned();
+        ui.toast(t!(
+            "toast-saved-file",
+            file = doc_name,
+            host = host_alias
+        ))
+        .success();
+    }
+
+    fn run_document_in_terminal(&mut self, ui: &mut Ui<'_>, doc_id: &str) {
+        let Some(doc) = self.documents.iter().find(|d| d.id == doc_id).cloned() else {
+            return;
+        };
+        let cmd = if doc.name.ends_with(".sh") {
+            format!("./{}", doc.name)
+        } else {
+            format!("cat {}", doc.name)
+        };
+        self.run_command_in_active_pane(&cmd);
+        self.bottom_term_collapsed = false;
+        ui.toast(t!("toast-running", file = doc.name));
+    }
+
+    fn run_command_in_active_pane(&mut self, command: &str) {
+        let Some(idx) = self.active_session_index() else {
+            return;
+        };
+        let host_id = self.sessions[idx].host_id.clone();
+        if let Some(host) = self.hosts.iter().find(|h| h.id == host_id).cloned() {
+            self.sessions[idx]
+                .active_pane_mut()
+                .run_command(command, &host);
+        }
+    }
+
+    fn create_new_remote_file(&mut self, ui: &mut Ui<'_>) {
+        let Some(host) = self.active_host().cloned() else {
+            return;
+        };
+        let seq = self.next_id();
+        let name = format!("script-{seq}.sh");
+        let file_id = format!("f-new-{seq}");
+        let new_node = RemoteFile {
+            id: file_id.clone(),
+            name: name.clone(),
+            kind: RemoteFileKind::File,
+            size: Some("42 B".into()),
+            modified: "Now".into(),
+            permissions: "-rwxr-xr-x".into(),
+            content: Some("#!/usr/bin/env bash\necho \"Hello from Shelly\"\n".into()),
+            children: vec![],
+        };
+        let tree = self
+            .host_files
+            .entry(host.id.clone())
+            .or_insert_with(|| demo_host_files(&host.id));
+        if let Some(first_dir) = tree.iter_mut().find(|n| n.is_dir()) {
+            first_dir.children.push(new_node);
+        } else {
+            tree.push(new_node);
+        }
+        self.open_remote_file_by_id(&file_id);
+        ui.toast(t!("files-created", file = name, host = host.alias))
+            .success();
+    }
+
+    fn quick_adhoc_connect(&mut self, target: &str) {
+        let (user_part, host_part) = target
+            .split_once('@')
+            .unwrap_or(("root", target));
+        let (clean_host, port) = match host_part.rsplit_once(':') {
+            Some((h, p)) if !h.is_empty() => (h.trim(), p.parse::<u16>().unwrap_or(22)),
+            _ => (host_part.trim(), 22),
+        };
+        let clean_host = if clean_host.is_empty() {
+            "10.0.0.1"
+        } else {
+            clean_host
+        };
+        let clean_user = if user_part.trim().is_empty() {
+            "root"
+        } else {
+            user_part.trim()
+        };
+        let alias = clean_host
+            .split('.')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(clean_host)
+            .to_string();
+
+        let seq = self.next_id();
+        let host = HostProfile {
+            id: format!("adhoc-{seq}"),
+            alias,
+            group: "Quick".into(),
+            hostname: clean_host.to_string(),
+            port,
+            username: clean_user.to_string(),
+            auth_method: AuthMethod::Ed25519Key,
+            key_path: None,
+            route: RouteConfig::Direct,
+            sftp_sudo: false,
+            latency_ms: 19,
+            os_label: "Linux x86_64".into(),
+            status: HostStatus::Connected,
+        };
+        let id = host.id.clone();
+        self.hosts.push(host);
+        self.open_or_focus_host(&id, true);
+        self.persist_state();
+    }
+
+    fn apply_saved_host_form(&mut self, ui: &mut Ui<'_>) {
+        let alias = self.host_form.alias.trim().to_string();
+        let hostname = self.host_form.hostname.trim().to_string();
+        if alias.is_empty() || hostname.is_empty() {
+            return;
+        }
+        let group = {
+            let g = self.host_form.group.trim();
+            if g.is_empty() {
+                "General".to_string()
+            } else {
+                g.to_string()
+            }
+        };
+        let port = self.host_form.port.trim().parse::<u16>().unwrap_or(22);
+        let username = {
+            let u = self.host_form.username.trim();
+            if u.is_empty() {
+                "root".to_string()
+            } else {
+                u.to_string()
+            }
+        };
+        let auth_method = self.host_form.auth_method;
+
+        if let Some(edit_id) = self.host_form.editing_id.clone() {
+            if let Some(h) = self.hosts.iter_mut().find(|h| h.id == edit_id) {
+                h.alias = alias.clone();
+                h.group = group;
+                h.hostname = hostname;
+                h.port = port;
+                h.username = username;
+                h.auth_method = auth_method;
+            }
+            for s in &mut self.sessions {
+                if s.host_id == edit_id {
+                    s.title = alias.clone();
+                }
+            }
+            ui.toast(t!("toast-updated", alias = alias)).success();
+        } else {
+            let seq = self.next_id();
+            let id = format!("h-{seq}");
+            let new_host = HostProfile {
+                id: id.clone(),
+                alias: alias.clone(),
+                group,
+                hostname,
+                port,
+                username,
+                auth_method,
+                key_path: None,
+                route: RouteConfig::Direct,
+                sftp_sudo: false,
+                latency_ms: 22,
+                os_label: "Linux x86_64".into(),
+                status: HostStatus::Online,
+            };
+            self.hosts.push(new_host);
+            self.open_or_focus_host(&id, true);
+            ui.toast(t!("toast-added", alias = alias)).success();
+        }
+        self.persist_state();
+    }
+
+    fn apply_preferences(&mut self, ui: &mut Ui<'_>) {
+        ui.set_themes(
+            paper_theme(self.prefs.compact),
+            obsidian_theme(self.prefs.compact),
+        );
+        ui.set_appearance(to_cpui_appearance(self.prefs.appearance));
+        ui.set_language(self.prefs.language.tag());
+        self.persist_state();
+    }
+}
+
+impl App for ShellyApp {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        // 首次拿到系统窗口句柄时挂载 Win32 无边框 `WM_NCHITTEST` 子类回调
+        if self.win32_input.is_none()
+            && let Some(window) = ui.winit_window()
+        {
+            self.win32_input = WindowInput::attach(window);
+        }
+
+        ui.set_toast_position(ToastPosition::BottomRight);
+
+        // ==================== 全局快捷键处理 ====================
+        if ui.shortcut_pressed(Shortcut::command('k')) {
+            if ui.is_dialog_open(DIALOG_PALETTE) {
+                ui.close_dialog(DIALOG_PALETTE);
+            } else {
+                self.palette_query.clear();
+                self.palette_cursor = 0;
+                ui.open_dialog(DIALOG_PALETTE);
+            }
+        }
+        if ui.shortcut_pressed(Shortcut::command('\\')) {
+            self.prefs.sidebar_open = !self.prefs.sidebar_open;
+            self.persist_state();
+        }
+        if ui.shortcut_pressed(Shortcut::command('d')) {
+            self.toggle_split_active();
+        }
+        if ui.shortcut_pressed(Shortcut::command('e')) {
+            self.prefs.sftp_open = !self.prefs.sftp_open;
+            self.persist_state();
+        }
+        if ui.shortcut_pressed(Shortcut::command('i')) {
+            self.toggle_ide_mode(ui);
+        }
+        if ui.shortcut_pressed(Shortcut::command(',')) {
+            if ui.is_dialog_open(DIALOG_PREFERENCES) {
+                ui.close_dialog(DIALOG_PREFERENCES);
+            } else {
+                ui.open_dialog(DIALOG_PREFERENCES);
+            }
+        }
+
+        let active_idx = self.active_session_index();
+        let active_session_id = active_idx
+            .map(|i| self.sessions[i].id.clone())
+            .unwrap_or_default();
+        let active_host_id = active_idx
+            .map(|i| self.sessions[i].host_id.clone())
+            .unwrap_or_default();
+        let ide_mode = active_idx.is_some_and(|i| self.sessions[i].ide_mode);
+        let split_active = active_idx.is_some_and(|i| self.sessions[i].split_mode);
+        let active_session_host_ids: Vec<String> =
+            self.sessions.iter().map(|s| s.host_id.clone()).collect();
+
+        self.hit_rects.clear();
+        let theme = ui.theme();
+
+        // ==================== 窗口主骨架 ====================
+        let mut title_actions = Default::default();
+        let mut rail_actions = Default::default();
+        let mut sftp_actions = Default::default();
+        let mut term_actions = Default::default();
+        let mut editor_actions = Default::default();
+
+        ui.column()
+            .fill()
+            .bg(theme.background)
+            .overflow_hidden()
+            .children(|ui| {
+                // 1. 一体化自绘顶栏
+                title_actions = render_titlebar(
+                    ui,
+                    TitlebarProps {
+                        app_icon: self.app_icon.as_ref(),
+                        sessions: &self.sessions,
+                        active_session_id: &active_session_id,
+                        sidebar_open: self.prefs.sidebar_open,
+                        sftp_open: self.prefs.sftp_open,
+                        split_active,
+                        ide_mode,
+                        snippets: &self.snippets,
+                    },
+                    &mut self.hit_rects,
+                );
+
+                // 2. 无分割线岛屿式主工作区 (`padding: 8px, top: 2px, gap: 8px`)
+                ui.row()
+                    .fill()
+                    .padding(Edges {
+                        left: 8.0,
+                        right: 8.0,
+                        top: 2.0,
+                        bottom: 8.0,
+                    })
+                    .gap(8)
+                    .overflow_hidden()
+                    .children(|ui| {
+                        // 第 1 列：左侧设备栏（Classic 与 IDE 模式下位置恒定不变！）
+                        if self.prefs.sidebar_open {
+                            rail_actions = render_host_rail(
+                                ui,
+                                &self.hosts,
+                                &mut self.host_filter,
+                                &active_host_id,
+                                &active_session_host_ids,
+                            );
+                        }
+
+                        let host_snapshot = self
+                            .hosts
+                            .iter()
+                            .find(|h| h.id == active_host_id)
+                            .cloned();
+                        let files_snapshot = self
+                            .host_files
+                            .get(&active_host_id)
+                            .cloned()
+                            .unwrap_or_default();
+                        let term_pal =
+                            terminal_palette(self.prefs.appearance, self.prefs.terminal_tone);
+
+                        // 点击变幻工作区：Remote IDE 模式 vs Classic 经典终端模式
+                        if ide_mode {
+                            // 第 2 列：文件树平滑移入左侧充当 Explorer 资源管理器
+                            sftp_actions = render_sftp_box(
+                                ui,
+                                host_snapshot.as_ref(),
+                                &files_snapshot,
+                                &mut self.selected_file_id,
+                                true,
+                            );
+
+                            // 第 3 列：上方多标签语法高亮编辑器 + 下方高度可拖拽终端抽屉
+                            ui.column()
+                                .fill()
+                                .gap(8)
+                                .overflow_hidden()
+                                .children(|ui| {
+                                    editor_actions = render_remote_editor_area(
+                                        ui,
+                                        &mut self.documents,
+                                        &self.active_doc_id,
+                                        host_snapshot.as_ref(),
+                                    );
+
+                                    let sess_mut = active_idx
+                                        .and_then(|i| self.sessions.get_mut(i));
+                                    term_actions = render_bottom_terminal_drawer(
+                                        ui,
+                                        &mut self.prefs.bottom_terminal_height,
+                                        &mut self.bottom_term_collapsed,
+                                        sess_mut,
+                                        host_snapshot.as_ref(),
+                                        term_pal,
+                                        self.prefs.terminal_font_size,
+                                    );
+                                });
+                        } else {
+                            // Classic 视图：全尺寸终端舞台 + 右侧可选浮起 SFTP 文件盒
+                            let sess_mut =
+                                active_idx.and_then(|i| self.sessions.get_mut(i));
+                            term_actions = render_terminal_stage(
+                                ui,
+                                sess_mut,
+                                host_snapshot.as_ref(),
+                                term_pal,
+                                self.prefs.terminal_font_size,
+                            );
+
+                            if self.prefs.sftp_open {
+                                sftp_actions = render_sftp_box(
+                                    ui,
+                                    host_snapshot.as_ref(),
+                                    &files_snapshot,
+                                    &mut self.selected_file_id,
+                                    false,
+                                );
+                            }
+                        }
+                    });
+            });
+
+        // 3. 模态对话框层
+        let remove_alias = self
+            .pending_remove_host_id
+            .as_ref()
+            .and_then(|id| self.hosts.iter().find(|h| &h.id == id))
+            .map(|h| h.alias.clone());
+        let modal_actions = render_modals(
+            ui,
+            &self.hosts,
+            &mut self.palette_query,
+            &mut self.palette_cursor,
+            &mut self.host_form,
+            &mut self.prefs,
+            &mut self.prefs_tab,
+            remove_alias.as_deref(),
+        );
+
+        // 若有任何弹窗开启，暂停顶栏 HTCAPTION，以便点击顶部遮罩正常关闭弹窗
+        let any_dialog_open = ui.is_dialog_open(DIALOG_PALETTE)
+            || ui.is_dialog_open(DIALOG_HOST_EDITOR)
+            || ui.is_dialog_open(DIALOG_PREFERENCES)
+            || ui.is_dialog_open(DIALOG_REMOVE_HOST);
+        if let Some(win_input) = &self.win32_input {
+            win_input.update(WindowHitTest {
+                caption_height: if any_dialog_open { 0.0 } else { TITLEBAR_HEIGHT },
+                resize_border: 5.0,
+                control_gap: 4.0,
+                client: self.hit_rects.clone(),
+            });
+        }
+
+        // ==================== 统一派发本帧交互动作 ====================
+        if title_actions.toggle_sidebar {
+            self.prefs.sidebar_open = !self.prefs.sidebar_open;
+            self.persist_state();
+        }
+        if let Some(sess_id) = title_actions.select_session {
+            self.active_session_id = sess_id;
+        }
+        if let Some(sess_id) = title_actions.close_session {
+            self.close_session(&sess_id);
+        }
+        if title_actions.open_palette || term_actions.open_quick_connect {
+            self.palette_query.clear();
+            self.palette_cursor = 0;
+            ui.open_dialog(DIALOG_PALETTE);
+        }
+        if title_actions.toggle_split || term_actions.toggle_split || modal_actions.toggle_split {
+            self.toggle_split_active();
+        }
+        if title_actions.toggle_sftp || modal_actions.toggle_sftp {
+            if ide_mode {
+                self.set_ide_mode(ui, false);
+                self.prefs.sftp_open = true;
+            } else {
+                self.prefs.sftp_open = !self.prefs.sftp_open;
+            }
+            self.persist_state();
+        }
+        if title_actions.toggle_ide_mode || modal_actions.toggle_ide_mode {
+            self.toggle_ide_mode(ui);
+        }
+        if let Some(cmd) = title_actions.run_snippet {
+            self.run_command_in_active_pane(&cmd);
+        }
+        if title_actions.open_preferences || modal_actions.open_preferences {
+            ui.open_dialog(DIALOG_PREFERENCES);
+        }
+        if title_actions.minimize {
+            ui.minimize_window();
+        }
+        if title_actions.toggle_maximize {
+            ui.toggle_maximize();
+        }
+        if title_actions.close_window {
+            ui.quit();
+        }
+
+        // 左侧主机栏动作
+        if let Some((host_id, force_new)) = rail_actions.connect_host {
+            self.open_or_focus_host(&host_id, force_new);
+        }
+        if rail_actions.new_host || modal_actions.open_new_host {
+            self.host_form = HostFormState::new_blank();
+            ui.open_dialog(DIALOG_HOST_EDITOR);
+        }
+        if let Some(edit_id) = rail_actions.edit_host
+            && let Some(host) = self.hosts.iter().find(|h| h.id == edit_id)
+        {
+            self.host_form = HostFormState::from_host(host);
+            ui.open_dialog(DIALOG_HOST_EDITOR);
+        }
+        if let Some(dup_id) = rail_actions.duplicate_host
+            && let Some(src) = self.hosts.iter().find(|h| h.id == dup_id).cloned()
+        {
+            let seq = self.next_id();
+            let copy = HostProfile {
+                id: format!("h-dup-{seq}"),
+                alias: format!("{}-copy", src.alias),
+                status: HostStatus::Online,
+                ..src
+            };
+            let orig_alias = src.alias;
+            self.hosts.push(copy);
+            self.persist_state();
+            ui.toast(t!("toast-duplicated", alias = orig_alias));
+        }
+        if let Some(rem_id) = rail_actions.remove_host {
+            self.pending_remove_host_id = Some(rem_id);
+            ui.open_dialog(DIALOG_REMOVE_HOST);
+        }
+
+        // SFTP 文件栏与拖入文件上传动作
+        if !ui.dropped_files().is_empty()
+            && let Some(host) = self.active_host()
+        {
+            ui.toast(t!("files-uploaded", host = host.alias.clone()))
+                .success();
+        }
+        if sftp_actions.upload_file
+            && let Some(host) = self.active_host()
+        {
+            ui.toast(t!("files-uploaded", host = host.alias.clone()))
+                .success();
+        }
+        if let Some(file_name) = sftp_actions.download_file {
+            ui.toast(t!("files-downloaded", file = file_name)).success();
+        }
+        if sftp_actions.new_file {
+            self.create_new_remote_file(ui);
+        }
+        if sftp_actions.close_panel {
+            self.prefs.sftp_open = false;
+            self.persist_state();
+        }
+        if let Some(file_id) = sftp_actions.open_file_in_ide {
+            self.open_remote_file_by_id(&file_id);
+        }
+        if let Some(cat_cmd) = sftp_actions.cat_in_terminal {
+            self.run_command_in_active_pane(&cat_cmd);
+        }
+        if sftp_actions.enter_ide_mode {
+            self.set_ide_mode(ui, true);
+        }
+        if sftp_actions.exit_ide_mode {
+            self.set_ide_mode(ui, false);
+        }
+
+        // 编辑器动作
+        if let Some(doc_id) = editor_actions.select_doc {
+            self.active_doc_id = doc_id.clone();
+            if let Some(doc) = self.documents.iter().find(|d| d.id == doc_id) {
+                self.selected_file_id = Some(doc.file_id.clone());
+            }
+        }
+        if let Some(doc_id) = editor_actions.close_doc
+            && self.documents.len() > 1
+            && let Some(pos) = self.documents.iter().position(|d| d.id == doc_id)
+        {
+            self.documents.remove(pos);
+            if self.active_doc_id == doc_id {
+                let next = pos.saturating_sub(1).min(self.documents.len() - 1);
+                self.active_doc_id = self.documents[next].id.clone();
+            }
+        }
+        if let Some(doc_id) = editor_actions.save_doc {
+            self.save_document(ui, &doc_id);
+        }
+        if let Some(doc_id) = editor_actions.run_in_terminal {
+            self.run_document_in_terminal(ui, &doc_id);
+        }
+
+        // 终端剪贴板复制动作
+        if let Some(text) = term_actions.copy_text {
+            ui.copy_text(text);
+            ui.toast(t!("toast-copied"));
+        }
+
+        // 模态框确认动作
+        if let Some(host_id) = modal_actions.connect_host {
+            self.open_or_focus_host(&host_id, false);
+        }
+        if let Some(target) = modal_actions.quick_adhoc {
+            self.quick_adhoc_connect(&target);
+        }
+        if modal_actions.save_host_form {
+            self.apply_saved_host_form(ui);
+        }
+        if modal_actions.confirm_remove_host
+            && let Some(rem_id) = self.pending_remove_host_id.take()
+            && let Some(pos) = self.hosts.iter().position(|h| h.id == rem_id)
+        {
+            let removed = self.hosts.remove(pos);
+            self.persist_state();
+            ui.toast(t!("toast-removed", alias = removed.alias));
+        }
+        if modal_actions.prefs_changed {
+            self.apply_preferences(ui);
+        }
+    }
+
+    fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+        let term_pal = terminal_palette(self.prefs.appearance, self.prefs.terminal_tone);
+        match tag {
+            TAG_TERM_PRIMARY => {
+                if let Some(idx) = self.active_session_index() {
+                    let sess = &self.sessions[idx];
+                    if let Some(host) = self.hosts.iter().find(|h| h.id == sess.host_id) {
+                        let active = !sess.split_mode || sess.active_pane == PaneSlot::Primary;
+                        paint_terminal_pane(
+                            frame,
+                            rect,
+                            &sess.primary,
+                            host,
+                            term_pal,
+                            self.prefs.terminal_font_size,
+                            self.prefs.cursor_style,
+                            active,
+                        );
+                    }
+                }
+            }
+            TAG_TERM_SECONDARY => {
+                if let Some(idx) = self.active_session_index() {
+                    let sess = &self.sessions[idx];
+                    if let (Some(sec), Some(host)) = (
+                        sess.secondary.as_ref(),
+                        self.hosts.iter().find(|h| h.id == sess.host_id),
+                    ) {
+                        let active = sess.active_pane == PaneSlot::Secondary;
+                        paint_terminal_pane(
+                            frame,
+                            rect,
+                            sec,
+                            host,
+                            term_pal,
+                            self.prefs.terminal_font_size,
+                            self.prefs.cursor_style,
+                            active,
+                        );
+                    }
+                }
+            }
+            TAG_REMOTE_EDITOR => {
+                if let Some(doc) = self
+                    .documents
+                    .iter()
+                    .find(|d| d.id == self.active_doc_id)
+                    .or_else(|| self.documents.first())
+                {
+                    let is_dark =
+                        self.prefs.appearance == shelly_domain::AppearanceMode::Obsidian;
+                    let theme = if is_dark {
+                        obsidian_theme(self.prefs.compact)
+                    } else {
+                        paper_theme(self.prefs.compact)
+                    };
+                    paint_remote_editor(
+                        frame,
+                        rect,
+                        doc,
+                        is_dark,
+                        theme.font_size,
+                        theme.muted_foreground,
+                        theme.accent,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn update_file_content_in_tree(nodes: &mut [RemoteFile], target_id: &str, new_content: String) -> bool {
+    for node in nodes {
+        if node.id == target_id {
+            node.content = Some(new_content);
+            return true;
+        }
+        if !node.children.is_empty()
+            && update_file_content_in_tree(&mut node.children, target_id, new_content.clone())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use cpui::{Context, Offscreen, Shortcut};
+    use shelly_domain::AppearanceMode;
+
+    use super::*;
+
+    #[test]
+    fn offscreen_classic_and_remote_ide_morph_renders_cleanly() {
+        let mut target = Offscreen::new(1080.0, 680.0, 1.0).expect("offscreen renderer");
+        let mut ctx = Context::new(paper_theme(true));
+        let mut app = ShellyApp::new_for_test();
+
+        // 1. 首帧：Classic Shell 模式（Paper 暖纸白 + Sumi Ink 终端）
+        let out1 = ctx.frame(&mut target, &mut app);
+        assert!(out1.drawn);
+        assert!(!app.sessions[0].ide_mode);
+
+        // 2. 按 Ctrl+E 打开右侧 SFTP 面板，再按 Ctrl+D 拆分双终端窗格
+        ctx.input.shortcuts.push(Shortcut::command('e'));
+        ctx.frame(&mut target, &mut app);
+        assert!(app.prefs.sftp_open);
+
+        ctx.input.shortcuts.push(Shortcut::command('d'));
+        ctx.frame(&mut target, &mut app);
+        assert!(app.sessions[0].split_mode);
+
+        // 3. 按 Ctrl+I 一键变幻为 Remote IDE 工作区模式，渲染文件树 + 语法高亮编辑器 + 底部可伸缩终端
+        ctx.input.shortcuts.push(Shortcut::command('i'));
+        let out_ide = ctx.frame(&mut target, &mut app);
+        assert!(out_ide.drawn);
+        assert!(app.sessions[0].ide_mode);
+
+        // 4. 切换为 Obsidian 深色主题再完整渲染一帧，验证双主题与无 panic/debug_assert
+        app.prefs.appearance = AppearanceMode::Obsidian;
+        ctx.frame(&mut target, &mut app);
+    }
+
+    fn save_snapshot_png(snapshot: &cpui::Snapshot, path: &std::path::Path) {
+        let mut rgba = Vec::with_capacity(snapshot.pixels.len() * 4);
+        for &argb in &snapshot.pixels {
+            let r = ((argb >> 16) & 0xff) as u8;
+            let g = ((argb >> 8) & 0xff) as u8;
+            let b = (argb & 0xff) as u8;
+            let a = ((argb >> 24) & 0xff) as u8;
+            rgba.extend_from_slice(&[r, g, b, a]);
+        }
+        let file = std::fs::File::create(path).expect("create snapshot png");
+        let mut encoder = png::Encoder::new(file, snapshot.width, snapshot.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("png header");
+        writer.write_image_data(&rgba).expect("png data");
+    }
+
+    #[test]
+    fn translations_have_zero_issues() {
+        assert_eq!(crate::i18n::build_translations().check(), Vec::<String>::new());
+    }
+
+    #[test]
+    #[ignore = "manual visual QA snapshot generator"]
+    fn render_visual_qa_snapshots() {
+        install_translations(AppLanguage::ZhCn);
+        let out_dir = std::path::Path::new("../../target");
+        let _ = std::fs::create_dir_all(out_dir);
+        let icon = Bitmap::from_png(APP_ICON_PNG).ok();
+
+        // 1. Classic Shell (Paper + Sumi Ink)
+        {
+            let mut target = Offscreen::new(920.0, 580.0, 1.5).expect("offscreen");
+            let mut ctx = Context::new(paper_theme(true));
+            let mut app = ShellyApp::from_snapshot(
+                VaultStore::new_ephemeral(),
+                VaultSnapshot::default(),
+                icon.clone(),
+            );
+            ctx.frame(&mut target, &mut app);
+            ctx.frame(&mut target, &mut app);
+            save_snapshot_png(target.snapshot(), &out_dir.join("preview-classic-paper.png"));
+        }
+
+        // 2. Classic Shell (Obsidian Dark)
+        {
+            let mut target = Offscreen::new(920.0, 580.0, 1.5).expect("offscreen");
+            let mut ctx = Context::new(obsidian_theme(true));
+            let mut snap = VaultSnapshot::default();
+            snap.preferences.appearance = AppearanceMode::Obsidian;
+            let mut app = ShellyApp::from_snapshot(
+                VaultStore::new_ephemeral(),
+                snap,
+                icon.clone(),
+            );
+            ctx.frame(&mut target, &mut app);
+            ctx.frame(&mut target, &mut app);
+            save_snapshot_png(target.snapshot(), &out_dir.join("preview-classic-obsidian.png"));
+        }
+
+        // 3. Remote IDE Mode (Paper + Ink Terminal)
+        {
+            let mut target = Offscreen::new(1080.0, 680.0, 1.5).expect("offscreen");
+            let mut ctx = Context::new(paper_theme(true));
+            let mut app = ShellyApp::from_snapshot(
+                VaultStore::new_ephemeral(),
+                VaultSnapshot::default(),
+                icon,
+            );
+            app.sessions[0].ide_mode = true;
+            app.active_doc_id = "doc-f-deploy".into();
+            app.selected_file_id = Some("f-deploy".into());
+            ctx.frame(&mut target, &mut app);
+            ctx.frame(&mut target, &mut app);
+            save_snapshot_png(target.snapshot(), &out_dir.join("preview-remote-ide.png"));
+        }
+    }
+}

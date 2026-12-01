@@ -1,0 +1,12 @@
+[package]
+name = "shelly-ssh"
+description = "Shelly SSH / SFTP 异步协议边界层（M2 对接 example/winssh-pro 的 russh + russh-sftp）。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+shelly-domain.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true

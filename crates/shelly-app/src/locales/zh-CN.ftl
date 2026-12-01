@@ -1,0 +1,150 @@
+## 通用
+app-title = Shelly
+common-close = 关闭
+common-cancel = 取消
+common-save = 保存
+common-upload = 上传文件
+common-new-file = 新建文件
+common-remote = 远程
+common-unsaved = 有未保存的修改
+common-download = 下载
+
+## 左侧设备栏
+rail-hide = 隐藏设备栏 (Ctrl+\)
+rail-show = 显示设备栏 (Ctrl+\)
+rail-new-host = 新建主机
+rail-filter = 筛选
+rail-empty = 暂无匹配主机
+group-Production = 生产
+group-Lab = 实验室
+group-Quick = 快速连接
+group-General = 通用
+
+## 一体化顶栏
+title-quick-connect = 快速连接 (Ctrl+K)
+title-quick-jump = 命令面板 (Ctrl+K)
+title-split-pane = 拆分终端 (Ctrl+D)
+title-files = 文件 SFTP (Ctrl+E)
+title-remote-ide = 远程 IDE 模式 (Ctrl+I)
+title-exit-ide = 退出 IDE 模式 (Ctrl+I)
+title-snippets = 命令片段
+title-preferences = 偏好设置 (Ctrl+,)
+title-minimize = 最小化
+title-maximize = 最大化
+title-restore = 还原
+
+## 命令片段
+snippets-title = 命令片段
+snippet-s-1 = 磁盘占用
+snippet-s-2 = 容器状态
+snippet-s-3 = 负载与运行时间
+snippet-s-4 = Nginx 错误日志
+snippet-s-5 = 监听端口
+
+## 右键菜单
+menu-new-tab = 新标签页
+menu-edit-host = 编辑主机…
+menu-duplicate = 复制主机
+menu-remove = 移除
+menu-remove-title = 移除“{ $alias }”？
+menu-remove-desc = 仅删除已保存的主机配置，当前连接的会话将保持打开。
+menu-copy-host = 复制主机地址
+menu-paste = 粘贴剪贴板
+menu-split = 拆分终端
+menu-close-split = 关闭拆分
+menu-clear-buffer = 清空终端
+menu-reconnect = 重新连接
+menu-open-editor = 在远程 IDE 中编辑
+menu-open-terminal = 在终端中查看
+
+## SFTP 与资源管理器
+files-title = 文件
+files-explorer = 资源管理器
+files-close = 关闭文件栏
+files-new-file = 新建文件
+files-created = 已在 { $host } 创建 { $file }
+files-uploaded = 已上传文件到 { $host }
+files-downloaded = 已下载 { $file }
+
+## 终端舞台
+terminal-no-session = 暂无活动会话
+terminal-no-session-desc = 从左侧选择主机或按 Ctrl+K 快速连接
+terminal-connect-host = 连接到主机 (Ctrl+K)
+terminal-reconnect = 重新连接
+terminal-handshake = 握手中
+terminal-title = 终端
+terminal-split = 拆分终端 (Ctrl+D)
+terminal-clear = 清空缓冲区 (Ctrl+L)
+terminal-expand = 展开高度
+terminal-restore = 恢复高度
+terminal-collapse = 收起终端
+terminal-show = 显示终端
+
+## 远程代码编辑器
+editor-no-file = 未打开文件
+editor-no-file-desc = 从左侧资源管理器选择文件以进行无 Agent 远程编辑
+editor-run = 在终端中运行
+editor-save = 保存文件 (Ctrl+S)
+editor-ln-col = 行 { $line }，列 { $col }
+
+## 偏好设置
+prefs-title = 偏好设置
+prefs-tab-window = 窗口
+prefs-tab-terminal = 终端
+prefs-tab-shortcuts = 快捷键
+prefs-appearance = 外观主题
+prefs-appearance-note = 档案暖纸白或曜石墨黑
+prefs-paper = 纸白
+prefs-obsidian = 深色
+prefs-terminal-surface = 终端表面
+prefs-terminal-surface-note = 纸白模式下的终端盒对比
+prefs-ink-shell = Sumi 墨黑
+prefs-paper-shell = 档案纸白
+prefs-compact = 紧凑密度
+prefs-compact-note = CPUI .compact() 缩放
+prefs-language = 界面语言
+prefs-language-note = 实时切换中英文显示
+prefs-mono-size = 等宽字号
+prefs-cursor-shape = 光标形状
+prefs-cursor-block = 方块
+prefs-cursor-bar = 竖线
+prefs-cursor-underline = 下划线
+prefs-sc-quick = 快速跳转 / 连接
+prefs-sc-rail = 显示或隐藏设备栏
+prefs-sc-split = 拆分终端窗格
+prefs-sc-files = 切换文件 (SFTP)
+prefs-sc-ide = 远程 IDE 变幻模式
+prefs-sc-save = 保存远程文件
+prefs-sc-clear = 清空终端缓冲区
+
+## 新建主机与命令面板
+host-new-title = 新建主机
+host-edit-title = 编辑主机
+host-alias = 别名
+host-group = 分组
+host-address = 主机地址
+host-port = 端口
+host-username = 用户名
+host-auth = 认证方式
+host-auth-key = Ed25519 密钥
+host-auth-agent = SSH Agent
+host-auth-password = 密码
+host-add-btn = 添加主机
+palette-placeholder = 主机别名、命令或 user@host…
+palette-connect = 快速直连
+palette-new-host = 新建主机…
+palette-split = 切换拆分终端
+palette-sftp = 切换文件 (SFTP)
+palette-ide = 切换远程 IDE 模式
+palette-prefs = 偏好设置…
+
+## 轻提示
+toast-updated = 已更新 { $alias }
+toast-added = 已添加 { $alias }
+toast-duplicated = 已复制 { $alias }
+toast-removed = 已移除 { $alias }
+toast-copied = 已复制到剪贴板
+toast-saved-file = 已将 { $file } 保存到 { $host }
+toast-running = 正在终端运行 { $file }
+toast-switched-ide = 已切换到远程 IDE 工作区
+toast-switched-classic = 已返回经典终端视图

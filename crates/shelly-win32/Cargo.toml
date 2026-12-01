@@ -1,0 +1,14 @@
+[package]
+name = "shelly-win32"
+description = "Windows 原生桌面增强：无边框一体化顶栏 WM_NCHITTEST 子类化、边缘缩放、系统菜单与控制台挂载。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+cpui-render.workspace = true
+winit.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

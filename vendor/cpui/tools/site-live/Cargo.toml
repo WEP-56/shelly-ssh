@@ -1,0 +1,22 @@
+[package]
+name = "cpui-site-live"
+description = "The catalog rows as live examples on the documentation site; built into the site's repository by scripts/web.sh. Not published."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "cpui_site"
+crate-type = ["cdylib"]
+
+[dependencies]
+cpui.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+
+[lints]
+workspace = true

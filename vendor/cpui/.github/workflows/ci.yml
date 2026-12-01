@@ -1,0 +1,112 @@
+# Build checks for pull requests into `dev` and pushes to `dev`: formatting, Clippy and the tests
+# on macOS, Linux and Windows, the iOS, Android and browser targets, the oldest supported Rust,
+# and what a release publishes.
+#
+# Pull requests into `main` come only from `dev` (see commits.yml) and are not built again: the push
+# to `dev` already checked the same commit.
+#
+# "CI" collects the results. It is the check to require in the branch rules.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install fonts
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji
+      - run: cargo clippy --workspace --all-targets --all-features
+      - run: cargo test --workspace --all-features
+
+  # Targets that are checked, not run: iOS, Android and the browser.
+  targets:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-ios-sim, aarch64-linux-android, wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p cpui --all-targets --target aarch64-apple-ios-sim
+      - run: cargo clippy -p cpui --lib --target aarch64-linux-android
+      - run: cargo clippy -p cpui-site-live --target wasm32-unknown-unknown
+
+  # The oldest supported Rust, `rust-version` in Cargo.toml.
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.89
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p cpui-icons -p cpui-render -p cpui --all-features
+
+  # What a release publishes: API documentation without broken links, packages that build
+  # from their own contents, and the icon set without `std`.
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --no-deps --all-features -p cpui-icons -p cpui-render -p cpui
+      - run: cargo build -p cpui-icons --no-default-features
+      - run: cargo package -p cpui-icons -p cpui-render -p cpui
+
+  ci:
+    name: CI
+    if: always()
+    needs: [fmt, test, targets, msrv, release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            [ "$result" = success ] || { echo "::error::A job finished with: $result"; exit 1; }
+          done

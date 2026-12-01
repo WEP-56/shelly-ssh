@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__EXAMPLE__</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; }
+/* CPUI draws into the canvas with this id, at the size the page gives it. */
+#cpui { display: block; width: 100vw; height: 100vh; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="cpui"></canvas>
+<script type="module">
+import init from "./__EXAMPLE__.js";
+// `?frames` collects frame times in `cpuiFrames`, for measuring.
+if (new URLSearchParams(location.search).has("frames")) globalThis.cpuiFrames = [];
+await init();
+</script>
+</body>
+</html>

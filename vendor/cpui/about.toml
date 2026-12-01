@@ -1,0 +1,16 @@
+# Licenses accepted for dependencies, checked by `cargo about generate`.
+accepted = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unlicense",
+    "0BSD",
+]
+# Only what ships in a program; build tools and tests are not distributed.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true

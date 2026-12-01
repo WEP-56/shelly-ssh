@@ -1,0 +1,150 @@
+## Common
+app-title = Shelly
+common-close = Close
+common-cancel = Cancel
+common-save = Save
+common-upload = Upload file
+common-new-file = New file
+common-remote = Remote
+common-unsaved = Unsaved changes
+common-download = Download
+
+## Host Rail
+rail-hide = Hide hosts (Ctrl+\)
+rail-show = Show hosts (Ctrl+\)
+rail-new-host = New Host
+rail-filter = Filter
+rail-empty = No matching hosts
+group-Production = Production
+group-Lab = Lab
+group-Quick = Quick
+group-General = General
+
+## Native Titlebar
+title-quick-connect = Quick connect (Ctrl+K)
+title-quick-jump = Command palette (Ctrl+K)
+title-split-pane = Split terminal (Ctrl+D)
+title-files = Files SFTP (Ctrl+E)
+title-remote-ide = Remote IDE mode (Ctrl+I)
+title-exit-ide = Exit IDE mode (Ctrl+I)
+title-snippets = Snippets
+title-preferences = Preferences (Ctrl+,)
+title-minimize = Minimize
+title-maximize = Maximize
+title-restore = Restore
+
+## Snippets
+snippets-title = Snippets
+snippet-s-1 = Disk usage
+snippet-s-2 = Containers
+snippet-s-3 = Load & uptime
+snippet-s-4 = Nginx errors
+snippet-s-5 = Listening ports
+
+## Context Menus
+menu-new-tab = New Tab
+menu-edit-host = Edit Host…
+menu-duplicate = Duplicate
+menu-remove = Remove
+menu-remove-title = Remove “{ $alias }”?
+menu-remove-desc = Only the saved profile is removed. Active sessions stay open.
+menu-copy-host = Copy Host Address
+menu-paste = Paste Clipboard
+menu-split = Split Pane
+menu-close-split = Close Split
+menu-clear-buffer = Clear Buffer
+menu-reconnect = Reconnect
+menu-open-editor = Open in Remote IDE
+menu-open-terminal = Cat in Terminal
+
+## Files & SFTP
+files-title = Files
+files-explorer = Explorer
+files-close = Close files
+files-new-file = New file
+files-created = Created { $file } on { $host }
+files-uploaded = Uploaded to { $host }
+files-downloaded = Downloaded { $file }
+
+## Terminal
+terminal-no-session = No active session
+terminal-no-session-desc = Connect to a host from the left rail or press Ctrl+K
+terminal-connect-host = Connect to a host (Ctrl+K)
+terminal-reconnect = Reconnect
+terminal-handshake = handshake
+terminal-title = Terminal
+terminal-split = Split terminal (Ctrl+D)
+terminal-clear = Clear buffer (Ctrl+L)
+terminal-expand = Expand height
+terminal-restore = Restore height
+terminal-collapse = Collapse terminal
+terminal-show = Show terminal
+
+## Remote Editor
+editor-no-file = No file open
+editor-no-file-desc = Select a file from the Explorer on the left to edit remotely
+editor-run = Run in terminal
+editor-save = Save file (Ctrl+S)
+editor-ln-col = Ln { $line }, Col { $col }
+
+## Preferences
+prefs-title = Preferences
+prefs-tab-window = Window
+prefs-tab-terminal = Terminal
+prefs-tab-shortcuts = Shortcuts
+prefs-appearance = Appearance
+prefs-appearance-note = Archival Paper or Obsidian Dark
+prefs-paper = Paper
+prefs-obsidian = Obsidian
+prefs-terminal-surface = Terminal surface
+prefs-terminal-surface-note = Box contrast in Paper mode
+prefs-ink-shell = Sumi Ink
+prefs-paper-shell = Archival Paper
+prefs-compact = Compact density
+prefs-compact-note = CPUI .compact() scale
+prefs-language = Language
+prefs-language-note = Interface display language
+prefs-mono-size = Mono font size
+prefs-cursor-shape = Cursor shape
+prefs-cursor-block = Block
+prefs-cursor-bar = Bar
+prefs-cursor-underline = Underline
+prefs-sc-quick = Quick jump / connect
+prefs-sc-rail = Toggle host rail
+prefs-sc-split = Split terminal pane
+prefs-sc-files = Toggle files (SFTP)
+prefs-sc-ide = Remote IDE mode
+prefs-sc-save = Save remote file
+prefs-sc-clear = Clear terminal
+
+## Host Dialog & Command Palette
+host-new-title = New Host
+host-edit-title = Edit Host
+host-alias = Alias
+host-group = Group
+host-address = Host
+host-port = Port
+host-username = Username
+host-auth = Auth
+host-auth-key = Ed25519 Key
+host-auth-agent = SSH Agent
+host-auth-password = Password
+host-add-btn = Add Host
+palette-placeholder = Host alias, command, or user@host…
+palette-connect = Quick SSH
+palette-new-host = New Host…
+palette-split = Toggle Split Pane
+palette-sftp = Toggle Files (SFTP)
+palette-ide = Toggle Remote IDE Mode
+palette-prefs = Preferences…
+
+## Toasts
+toast-updated = Updated { $alias }
+toast-added = Added { $alias }
+toast-duplicated = Duplicated { $alias }
+toast-removed = Removed { $alias }
+toast-copied = Copied to clipboard
+toast-saved-file = Saved { $file } to { $host }
+toast-running = Running { $file } in terminal
+toast-switched-ide = Switched to Remote IDE Workspace
+toast-switched-classic = Returned to Classic Terminal View

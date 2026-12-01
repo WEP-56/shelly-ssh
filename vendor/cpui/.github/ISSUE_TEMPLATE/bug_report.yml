@@ -1,0 +1,44 @@
+name: Bug report
+description: Something does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Search the existing issues first. For a security problem, use the private report linked on the previous page instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Code to reproduce
+      description: The smallest `App::ui` that shows the problem.
+      render: rust
+  - type: input
+    id: version
+    attributes:
+      label: CPUI version or commit
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [macOS, Windows, Linux (X11), Linux (Wayland), iOS, Android, Other]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System version and display scale
+      placeholder: macOS 15.1, 2x
+  - type: textarea
+    id: log
+    attributes:
+      label: Logs or screenshots
+      description: Output with `CPUI_TRACE=1`, a panic message or a screenshot, if any.

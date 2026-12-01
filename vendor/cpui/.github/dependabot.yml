@@ -1,0 +1,11 @@
+# Keeps the actions in the workflows current. Rust dependencies are updated by hand, since a new
+# version can change executable size, which is a budget.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    commit-message:
+      prefix: ci
+    schedule:
+      interval: monthly
