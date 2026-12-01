@@ -205,6 +205,8 @@ files-cd = 在终端进入此目录
 files-copy-path = 复制完整路径
 
 host-sftp-sudo = 使用 sudo 访问 SFTP 文件（重连后生效）
+host-preserve-metadata = 保留可访问的 ACL 与扩展属性（Linux）
+host-preserve-metadata-help = 需要 Python 3 和 SSH 命令权限；随 SFTP sudo 设置提权。硬链接文件或检查失败时拒绝保存。无法保留对当前账号隐藏的属性。重连后生效。
 
 files-export = 另存到本地
 

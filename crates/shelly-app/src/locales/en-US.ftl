@@ -205,6 +205,8 @@ files-cd = Open directory in terminal
 files-copy-path = Copy full path
 
 host-sftp-sudo = Use sudo for SFTP files (takes effect after reconnect)
+host-preserve-metadata = Preserve accessible ACLs and extended attributes (Linux)
+host-preserve-metadata-help = Requires Python 3 and SSH commands; uses sudo when SFTP sudo is enabled. Refuses saves on hard-linked files or failed checks. Attributes hidden from this account cannot be preserved. Takes effect after reconnect.
 
 files-export = Export local copy
 

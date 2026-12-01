@@ -20,7 +20,7 @@
 - 文档读入、保存和哈希复核共用同一流水线。短 DATA 回复继续补读该偏移范围，明确 EOF 才结束；空 DATA、超长回复、已知大小不匹配都拒绝发布。未知大小可流式读取，编辑器仍在 10 MiB 截止；所有写请求收到成功确认后才恢复元数据、fsync 或 rename，写入失败不自动重放。
 - 文件树、选中项、展开状态、文档与传输记录按 session 隔离，同主机的两个标签也互不混用。关闭文档、会话和应用会检查未保存内容/进行中的传输。
 - 编辑器后台解码 UTF-8、BOM UTF-16、GBK/GB18030；保留 BOM、原始行尾和是否有末尾换行。二进制、混合行尾和超过 10 MiB 的文本明确拒绝编辑。Winc History 记录编辑事务和保存版本；保存等待期间新增的编辑仍保持未保存状态。
-- 保存前比较 SHA-256、大小、mtime、权限及所有者，写同目录临时文件并恢复 owner/mode，再核对版本后通过 OpenSSH posix-rename 原子替换。服务器不支持该扩展时保留原文件并报错。**SFTP v3 不提供 compare-and-swap，外部写入仍可能发生在最后检查与 rename 之间**；此处不是无竞争保证。ACL/xattr/硬链接身份也未在原子替换中保留。
+- 保存前比较 SHA-256、大小、mtime、权限及所有者，写同目录临时文件并恢复 owner/mode，再核对版本后通过 OpenSSH posix-rename 原子替换。服务器不支持该扩展时保留原文件并报错。**SFTP v3 不提供 compare-and-swap，外部写入仍可能发生在最后检查与 rename 之间**；此处不是无竞争保证。默认纯 SFTP 模式不保留 ACL/xattr/硬链接身份；Linux 可在主机设置启用元数据保留，详见 `07-remote-save-policy.md`。
 - 保存失败、冲突或连接中断会在文档内保留提示，并提供“另存到本地”和“重新载入远端”。保存/上传的发布、创建、重命名或删除已发出但确认丢失时，明确提示“操作提交结果未确认”，要求刷新核对；不将它误报为成功或断言目标未变，也不自动重放。本地导出使用临时文件并拒绝覆盖已有路径；重载未保存内容必须确认。下载失败或等待期间又有编辑时保留本地内容；成功重载生成新文档身份，旧回复不能覆盖它。
 - 按 2026-12-01 用户要求移除 IDE 编辑器“运行”按钮及对应动作、提示；工具栏保留重载、导出与保存，执行命令使用下方终端。
 
@@ -159,11 +159,21 @@
 - app/editor 全目标 Clippy 通过，仍有既有样式建议，日志 `target/ide-clippy.log`。
 - Release 构建通过（2m41s），日志 `target/ide-release-build.log`。独立测试版 `target/native-qa-ide-20261201/shelly.exe` 为 13,990,400 字节，SHA-256 `589482327e9995571f83e099d8875a4fd8231ded9367b4c1a7cf00bb4de51021`；附独立空 `data/`、对应源码和许可证。
 
+## Linux ACL/xattr 保存策略（2026-12-01）
+
+- 主机新增“保留可访问的 ACL 与扩展属性（Linux）”选项，默认关闭，旧配置保持原行为；启用后重连生效。使用同一 SSH 连接上的一次性 `python3 -I -c` 命令，遵循当前 SFTP sudo 设置，不安装远端文件或常驻进程。无 Python、无 exec/sudo 权限或属性读写失败均明确报错，不降级覆盖。
+- 打开时获取内容/身份/元数据摘要；保存前检测仅属性变化，临时文件写完后先恢复 owner，保留 0600，再移除多余继承属性、复制 ACL、恢复 mode、复制其余 xattr。复制后核对原文件版本、临时文件内容和完整可访问属性摘要并 fsync，然后执行原有原子发布。多个硬链接、IMA/EVM 内容签名、属性超限拒绝保存；发布后的复核失败明确说明文件已经替换，不误报为保存前冲突。
+- 元数据命令 30 秒网络等待预算（输入 sudo 密码期间暂停），stdout/stderr 各限 16 KiB；仅传摘要，不把 xattr 值回传客户端。单文件属性最多 1,024 项、总键值 1 MiB。关闭任务会释放 exec 通道，失败不自动重放；SFTP 文件任务与 PTY 仍独立。
+- 真实 Linux 验收通过，日志 `target/live-linux-metadata-final-20261201.log`，56.06 秒：带命名用户的 POSIX ACL、二进制 user xattr、mode/uid/gid、默认目录 ACL 的临时文件处理、仅元数据冲突、硬链接拒绝、sudo SFTP+元数据命令，以及注入 xattr 写入拒绝后原文件和属性不变。文件名含单引号、中文、换行；测试只触及随机 UUID 的 `/tmp/shelly-metadata-qa-*` 目录，两轮均确认清理。
+- 此能力只覆盖 Linux 当前账号可访问的属性；对账号隐藏的 trusted/security 属性、inode 标志、文件创建时间、非 Linux ACL 和硬链接原位保存不在保证范围。默认兼容模式不会调用 Python。详细选择和限制见 `07-remote-save-policy.md`。
+- 全工作区 **95 项通过、8 项默认忽略**（app22、editor16、ssh36、terminal7、vault12、win322），日志 `target/metadata-workspace-tests.log`。新增四项 SSH 协议回归和逐主机设置迁移/持久化测试；真实 Linux 用例另行显式运行通过。全工作区 Clippy 通过，既有样式建议，`target/metadata-clippy.log`。主机设置中英文离屏截图通过并检查，`target/metadata-visual-tests.log`、`target/preview-host-metadata-zh.png`、`target/preview-host-metadata-en.png`。
+- Release 构建通过（2m37s），日志 `target/metadata-release-build.log`。独立测试版 `target/native-qa-metadata-20261201/shelly.exe`，14,035,456 字节，SHA-256 `666b1103dd8f1ceeb988cf470036ad75b7fa402d61121ba348a0cdcd97bba7a7`，附空 `data/`、源码和许可证；此前测试包保留。
+
 ## 下一阶段与未完成验收
 
 1. 继续完成 M2 验收：真实 Agent/Pageant、鼠标中键/Alt 新版真机回归、真实环境网络异常与长时间快捷键压力检查。本机受控断流/无响应测试、真实 Linux 基础与原清单的焦点/主密码交互已通过；鼠标中键/Alt 的输入和协议链路已补齐。
 2. M3 验收：有界流水线已接入；继续在不同带宽/RTT 下测吞吐与终端延迟，以及真实 OpenSSH/Linux 的 sudoers/权限、断线及大目录行为。当前传输只处理普通文件，目录递归上传/下载和覆盖策略尚未提供。
-3. M4 后续：ACL/xattr 策略、大文本撤销/绘制性能及新版查找交互验收。查找选项及后台匹配已接入；真实脚本编辑/保存和冲突清单已获用户确认。保存耗时受文件大小与网络 RTT 影响，原路线图中的固定 20ms 不能作为通用保证。
+3. M4 后续：非 Linux 元数据策略、大文本撤销/绘制性能及新版查找交互验收。Linux 可访问 ACL/xattr 保留已接入并实测，查找选项及后台匹配已接入；真实脚本编辑/保存和冲突清单已获用户确认。保存耗时受文件大小与网络 RTT 影响，原路线图中的固定 20ms 不能作为通用保证。
 4. M5 后续验收：窗口/终端搜索的长时间使用和高 DPI 多屏检查、真实会话内存及启动时间测量。功能增多后按实际产物记录体积，不沿用 M1 的 4.53MB 数值。
 
 保持 GPL-3.0-only；第三方来源和许可证见根 `NOTICE` 与 `licenses/`。SFTP 流水线自身未改动 UI 基础；随后 CPUI 按用户要求同步正式 0.1.2，原本的窗口扩展继续保留。

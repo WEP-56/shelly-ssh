@@ -16,6 +16,7 @@ use shelly_domain::{
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 
+mod metadata;
 mod pipeline;
 mod sudo;
 #[cfg(test)]
@@ -43,6 +44,7 @@ struct Wire {
 pub struct Sftp {
     handle: Arc<Handle<SshHandler>>,
     elevated: bool,
+    preserve_metadata: bool,
     alias: String,
     interaction: Interaction,
     wire: Mutex<Option<Arc<Wire>>>,
@@ -58,10 +60,16 @@ impl Sftp {
         Self {
             handle: session.handle.clone(),
             elevated,
+            preserve_metadata: false,
             alias,
             interaction,
             wire: Mutex::new(None),
         }
+    }
+
+    pub fn with_metadata_preservation(mut self, enabled: bool) -> Self {
+        self.preserve_metadata = enabled;
+        self
     }
 
     async fn wire(&self) -> Result<Arc<Wire>> {
@@ -224,8 +232,13 @@ impl Sftp {
     }
 
     pub async fn read_document(&self, path: &str) -> Result<RemoteDocument> {
-        self.perform(true, |wire| async move { read_document(&wire, path).await })
-            .await
+        let mut doc = self
+            .perform(true, |wire| async move { read_document(&wire, path).await })
+            .await?;
+        if self.preserve_metadata {
+            doc.metadata = Some(metadata::snapshot(self, &doc).await?);
+        }
+        Ok(doc)
     }
 
     /// Upload to a private sibling, preserve owner/mode, recheck the source, then atomic rename.
@@ -236,6 +249,16 @@ impl Sftp {
         bytes: &[u8],
     ) -> Result<RemoteDocument> {
         ensure!(bytes.len() as u64 <= EDIT_LIMIT, "编辑器保存上限为 10 MiB");
+        if self.preserve_metadata {
+            let expected = original
+                .metadata
+                .as_ref()
+                .context("此文档未读取扩展属性，请重新载入后保存")?;
+            ensure!(
+                expected.hard_links == 1,
+                "文件有多个硬链接，未替换原文件；请在远端原位编辑"
+            );
+        }
         self.perform(false, |wire| async move {
             ensure!(
                 wire.atomic_rename,
@@ -286,16 +309,18 @@ impl Sftp {
                     .await
                     .context("无法保留远端所有者，原文件未修改")?;
             }
-            wire.raw
-                .fsetstat(
-                    guard.id(),
-                    FileAttributes {
-                        permissions: original.version.permissions.map(|p| p & 0o7777),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .context("无法保留远端权限，原文件未修改")?;
+            if !self.preserve_metadata {
+                wire.raw
+                    .fsetstat(
+                        guard.id(),
+                        FileAttributes {
+                            permissions: original.version.permissions.map(|p| p & 0o7777),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .context("无法保留远端权限，原文件未修改")?;
+            }
             if wire.fsync {
                 wire.raw.fsync(guard.id()).await?;
             }
@@ -303,6 +328,11 @@ impl Sftp {
             let check = read_document(&wire, &original.path).await?;
             if check.resolved_path != original.resolved_path || check.version != original.version {
                 return Err(SaveConflict.into());
+            }
+            if self.preserve_metadata {
+                metadata::prepare(self, original, &temp, bytes)
+                    .await
+                    .context("元数据保留检查失败，原文件未替换")?;
             }
             let mut data = Vec::new();
             for path in [&temp, target] {
@@ -320,13 +350,27 @@ impl Sftp {
                 });
             confirm_mutation(committed, target)?;
             guard.cleanup = None;
-            let saved = read_document(&wire, &original.path)
+            let mut saved = read_document(&wire, &original.path)
                 .await
                 .context("已替换文件，但重新读取失败；请刷新后核对")?;
             ensure!(
                 saved.bytes == bytes,
                 "保存后远端内容再次发生变化，请重新读取核对"
             );
+            if self.preserve_metadata {
+                let stamp = metadata::snapshot(self, &saved)
+                    .await
+                    // The rename has committed. Do not classify an inner
+                    // SaveConflict as a pre-save refusal in the editor.
+                    .map_err(|error| {
+                        anyhow::anyhow!("已替换文件，但元数据复核失败；请刷新核对：{error:#}")
+                    })?;
+                ensure!(
+                    Some(&stamp.attributes) == original.metadata.as_ref().map(|m| &m.attributes),
+                    "已替换文件，但元数据再次发生变化；请刷新核对"
+                );
+                saved.metadata = Some(stamp);
+            }
             Ok(saved)
         })
         .await
@@ -585,6 +629,7 @@ async fn read_document(wire: &Arc<Wire>, path: &str) -> Result<RemoteDocument> {
         resolved_path,
         bytes,
         version,
+        metadata: None,
     })
 }
 

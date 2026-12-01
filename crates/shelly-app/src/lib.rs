@@ -1163,6 +1163,7 @@ impl ShellyApp {
         host.group = form.group.trim().into();
         host.auth_method = form.auth_method;
         host.sftp_sudo = form.sftp_sudo;
+        host.preserve_remote_metadata = form.preserve_remote_metadata;
         host.key_path = (!form.key_path.trim().is_empty()).then(|| form.key_path.trim().into());
         host.options.agent_socket =
             (!form.agent_socket.trim().is_empty()).then(|| form.agent_socket.trim().into());
@@ -2587,6 +2588,36 @@ mod tests {
         let out_dir = std::path::Path::new("../../target");
         let _ = std::fs::create_dir_all(out_dir);
         let icon = Bitmap::from_png(APP_ICON_PNG).ok();
+
+        struct HostPreview(ShellyApp);
+        impl App for HostPreview {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.open_dialog(DIALOG_HOST_EDITOR);
+                self.0.ui(ui);
+            }
+            fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+                self.0.paint(tag, frame, rect);
+            }
+        }
+        for (language, suffix) in [(AppLanguage::ZhCn, "zh"), (AppLanguage::EnUs, "en")] {
+            let mut app = ShellyApp::new_for_test();
+            app.prefs.language = language;
+            let _ = cpui::i18n::set_language(language.tag());
+            app.host_form = HostFormState::from_host(&app.hosts[0]);
+            app.host_form.preserve_remote_metadata = true;
+            let mut app = HostPreview(app);
+            let mut target = Offscreen::new(980., 640., 1.5).unwrap();
+            let mut ctx = Context::new(paper_theme(true));
+            let start = Instant::now();
+            for step in 0..8 {
+                ctx.input.time = Some(start + std::time::Duration::from_millis(step * 50));
+                ctx.frame(&mut target, &mut app);
+            }
+            save_snapshot_png(
+                target.snapshot(),
+                &out_dir.join(format!("preview-host-metadata-{suffix}.png")),
+            );
+        }
 
         // 1. Classic Shell (Paper + Sumi Ink)
         {

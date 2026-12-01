@@ -20,6 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 mod faults;
 mod latency;
+mod metadata;
 
 #[derive(Clone)]
 struct Node {
@@ -65,6 +66,7 @@ struct Shared {
     fail_write_at: Option<u64>,
     empty_read: bool,
     oversized_read: bool,
+    metadata: Option<Arc<metadata::Server>>,
 }
 impl Default for Shared {
     fn default() -> Self {
@@ -85,6 +87,7 @@ impl Default for Shared {
             fail_write_at: None,
             empty_read: false,
             oversized_read: false,
+            metadata: None,
         }
     }
 }
@@ -417,6 +420,15 @@ impl server::Handler for Sshd {
         session: &mut server::Session,
     ) -> Result<()> {
         let command = std::str::from_utf8(command).unwrap();
+        if command.contains("SHELLY-METADATA-V1") {
+            let behavior = self
+                .shared
+                .metadata
+                .clone()
+                .expect("unexpected metadata command");
+            let channel = self.channels.remove(&id).unwrap();
+            return metadata::serve(behavior, command, channel, session).await;
+        }
         assert!(command.contains("sudo -S"));
         let start = command.find("SHELLY-SUDO-").unwrap();
         let end = start + command[start..].find(':').unwrap() + 1;

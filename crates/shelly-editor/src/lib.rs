@@ -149,6 +149,7 @@ mod tests {
             resolved_path: "/a.sh".into(),
             bytes,
             version,
+            metadata: None,
         })
         .unwrap();
         assert!(doc.is_modified);

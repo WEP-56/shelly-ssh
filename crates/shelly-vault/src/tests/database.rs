@@ -3,6 +3,41 @@ use crate::database::Database;
 use shelly_domain::{HostKey, HostKeyStatus, HostProfile, HostStatus};
 
 #[test]
+fn metadata_policy_is_opt_in_for_existing_hosts_and_persists_per_host() {
+    let mut raw = serde_json::to_value(HostProfile::default()).unwrap();
+    raw.as_object_mut()
+        .unwrap()
+        .remove("preserve_remote_metadata");
+    let legacy: HostProfile = serde_json::from_value(raw).unwrap();
+    assert!(!legacy.preserve_remote_metadata);
+    let strict = HostProfile {
+        preserve_remote_metadata: true,
+        ..HostProfile::default()
+    };
+    let mut db = Database::memory().unwrap();
+    let mut snapshot = db.load().unwrap();
+    snapshot.hosts = vec![legacy.clone(), strict.clone()];
+    db.save(&snapshot).unwrap();
+    let loaded = db.load().unwrap();
+    assert!(
+        !loaded
+            .hosts
+            .iter()
+            .find(|h| h.id == legacy.id)
+            .unwrap()
+            .preserve_remote_metadata
+    );
+    assert!(
+        loaded
+            .hosts
+            .iter()
+            .find(|h| h.id == strict.id)
+            .unwrap()
+            .preserve_remote_metadata
+    );
+}
+
+#[test]
 fn fresh_database_has_no_demo_hosts_and_atomic_save_preserves_previous_state() {
     let mut db = Database::memory().unwrap();
     assert!(db.load().unwrap().hosts.is_empty());

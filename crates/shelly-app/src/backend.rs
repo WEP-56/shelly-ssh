@@ -390,7 +390,8 @@ async fn run(
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn(crate::files::run(
         file_rx,
-        shelly_ssh::sftp::Sftp::new(&session, host.sftp_sudo, host.alias, interaction),
+        shelly_ssh::sftp::Sftp::new(&session, host.sftp_sudo, host.alias, interaction)
+            .with_metadata_preservation(host.preserve_remote_metadata),
         id.into(),
         host.id,
         generation,

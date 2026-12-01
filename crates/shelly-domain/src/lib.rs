@@ -6,7 +6,8 @@ mod connection;
 mod remote;
 pub use connection::{ConnectionOptions, CredentialRefs, HostKey, HostKeyStatus, HostSource};
 pub use remote::{
-    FileVersion, RemoteDocument, format_size, remote_join, remote_parent, shell_quote,
+    FileVersion, RemoteDocument, RemoteMetadata, format_size, remote_join, remote_parent,
+    shell_quote,
 };
 
 /// SSH 认证方式。
@@ -74,6 +75,9 @@ pub struct HostProfile {
     pub route: RouteConfig,
     #[serde(default)]
     pub sftp_sudo: bool,
+    /// Opt-in Linux/Python metadata checks. Pure SFTP remains the compatibility default.
+    #[serde(default)]
+    pub preserve_remote_metadata: bool,
     pub latency_ms: u32,
     pub os_label: String,
     pub status: HostStatus,
@@ -95,6 +99,7 @@ impl Default for HostProfile {
             source: HostSource::default(),
             route: RouteConfig::Direct,
             sftp_sudo: false,
+            preserve_remote_metadata: false,
             latency_ms: 0,
             os_label: String::new(),
             status: HostStatus::Idle,

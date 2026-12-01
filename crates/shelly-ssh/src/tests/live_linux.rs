@@ -19,6 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "live_metadata.rs"]
+mod metadata;
+
 fn live_settings() -> Result<(HostProfile, Zeroizing<String>, Vec<String>)> {
     let path = std::env::var("SHELLY_TEST_SSH_CONFIG")
         .context("set SHELLY_TEST_SSH_CONFIG to the local ip/port/user/key file")?;

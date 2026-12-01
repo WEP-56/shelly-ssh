@@ -21,6 +21,8 @@ aws-lc-rs.workspace = true
 zeroize.workspace = true
 uuid.workspace = true
 sha2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 time.workspace = true
 tempfile.workspace = true
 

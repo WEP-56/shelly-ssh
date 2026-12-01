@@ -18,7 +18,7 @@
    - **一体化自绘顶栏**：[`NativeTitlebar.tsx`](../fronted-example/src/components/ssh/NativeTitlebar.tsx)，38px 高度内嵌 App 图标、侧栏开关、滑动胶囊式会话标签栏（`SessionTabStrip`）、快捷连接 `+`、命令面板 `Ctrl+K`、分屏 `Ctrl+D`、SFTP 开关 `Ctrl+E`、IDE 模式切换 `Ctrl+I`、Snippets 浮层、偏好设置 `Ctrl+,` 以及右侧原生风格最小化/最大化/关闭三键。
    - **界面内点击变幻（Morphing Layout）**：[`App.tsx`](../fronted-example/src/App.tsx) 定义了两种无缝切换的工作区形态：
      - **经典终端模式（Classic Shell）**：`左侧主机栏 HostRail (192px)` + `中央终端舞台 TerminalStage（支持双窗格分屏）` + `右侧可选 SFTP 面板 SftpBox (224px)`。
-     - **类 VS Code Remote 模式（Remote IDE）**：点击 SFTP 面板上的 `IDE` 按钮、双击远程文件或按 `Ctrl+I`，`左侧主机栏保持不变` + `文件树 SftpBox 移至第二列 (212px)` + `右上变为多标签代码编辑区 RemoteEditorArea（含面包屑、行号、语法高亮、保存、在终端运行）` + `右下变为可拖拽高度的终端抽屉 ResizableBottomTerminal`。
+     - **类 VS Code Remote 模式（Remote IDE）**：点击 SFTP 面板上的 `IDE` 按钮、双击远程文件或按 `Ctrl+I`，`左侧主机栏保持不变` + `文件树 SftpBox 移至第二列 (212px)` + `右上变为多标签代码编辑区 RemoteEditorArea（含面包屑、行号、语法高亮、重载、导出、保存）` + `右下变为可拖拽高度的终端抽屉 ResizableBottomTerminal`。
    - **国际化与主题令牌**：[`i18n.ts`](../fronted-example/src/i18n.ts)（简中/英文完整词条）与 [`cpuiTheme.ts`](../fronted-example/src/theme/cpuiTheme.ts)（1:1 对齐 `cpui::Theme` 字段与 `.compact()` 缩放比例）。
 
 ---

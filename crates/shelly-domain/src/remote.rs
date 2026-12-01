@@ -15,6 +15,17 @@ pub struct RemoteDocument {
     pub resolved_path: String,
     pub bytes: Vec<u8>,
     pub version: FileVersion,
+    pub metadata: Option<RemoteMetadata>,
+}
+
+/// Digests of a Linux file's identity and accessible metadata; no xattr values
+/// are sent to the client. The fingerprint also includes content and ctime.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteMetadata {
+    pub fingerprint: String,
+    pub attributes: String,
+    pub hard_links: u64,
 }
 
 /// Quote a single POSIX shell argument, including apostrophes and newlines.

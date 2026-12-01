@@ -35,6 +35,7 @@ pub struct HostFormState {
     pub socks_port: String,
     pub agent_socket: String,
     pub sftp_sudo: bool,
+    pub preserve_remote_metadata: bool,
 }
 
 impl Default for HostFormState {
@@ -62,6 +63,7 @@ impl HostFormState {
             socks_port: "1080".into(),
             agent_socket: String::new(),
             sftp_sudo: false,
+            preserve_remote_metadata: false,
         }
     }
 
@@ -92,6 +94,7 @@ impl HostFormState {
             },
             agent_socket: host.options.agent_socket.clone().unwrap_or_default(),
             sftp_sudo: host.sftp_sudo,
+            preserve_remote_metadata: host.preserve_remote_metadata,
         }
     }
 }
@@ -452,6 +455,11 @@ pub fn render_modals(
                 });
             }
             ui.checkbox(&mut host_form.sftp_sudo, t!("host-sftp-sudo"));
+            ui.checkbox(
+                &mut host_form.preserve_remote_metadata,
+                t!("host-preserve-metadata"),
+            )
+            .tooltip(t!("host-preserve-metadata-help"));
             let valid_port = host_form
                 .port
                 .trim()
