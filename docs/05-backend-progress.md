@@ -39,7 +39,7 @@
 - 终端 Ctrl+F 在历史中搜索字面文本（区分大小写），上一处/下一处以选区高亮并滚动定位；Ctrl 点击可见 HTTP/HTTPS URL 或 OSC8 网页链接交给浏览器。
 - 右键菜单粘贴读取本机 Unicode 剪贴板，仍经过终端 Bracketed Paste 和控制字节过滤。鼠标报告覆盖传统/UTF-8/SGR 编码、左/中/右键的真实按下、拖动与松开，以及移动和滚轮；Alt/Control 使用原生物理修饰状态。Shift 保留本地选择。失焦或弹窗出现时释放已报告的按键；远端程序退出鼠标模式后不再发送旧协议序列。
 - Windows MSVC 构建配置使用静态 C 运行时，便携包由 `scripts/package.ps1` 生成，含 `data/`、许可证、当前提交源码 ZIP 和 SHA-256。本轮鼠标输入补齐后的 Release 为 13,322,752 字节（约 12.71 MiB），不再宣称旧 M1 的约 5 MB。
-- Agent 认证遵守 `IdentitiesOnly=yes`：只提交能从已配置 IdentityFile/.pub 读取到的公钥，缺少可读取身份时明确失败；协议测试覆盖不匹配身份不进行认证。
+- Agent 认证遵守 `IdentitiesOnly=yes`：只提交能从已配置 IdentityFile/.pub 读取到的公钥，缺少可读取身份时明确失败；协议测试覆盖不匹配身份不进行认证。每个候选 Agent 的会话绑定与密钥枚举合计最多等待 2 秒，超时或协议流中断后丢弃该连接，再尝试剩余候选；提示区分连接失败、没有可用密钥、身份不匹配、签名失败和服务器拒绝。
 
 ## 会话生命周期与大数据收发
 
@@ -51,7 +51,7 @@
 ## 验证证据
 
 - `cargo check --workspace --locked` 与 `cargo build --locked` 通过。
-- 工作区测试：存储/导入 11 项、SSH/SFTP/传输协议 27 项、终端 7 项、应用 19 项、编辑器 10 项、Win32 2 项，共 76 项；另有 4 项手动截图、1 项本机大传输与 1 项真实 Linux 检查（默认忽略）。流水线阶段的 63 项回归见 `target/pipeline-final-workspace-tests.log`，鼠标支持补齐后的 68 项见 `target/terminal-input-workspace-tests.log`，网络故障补齐后的 76 项见 `target/network-fault-workspace-tests.log`。
+- 工作区测试：存储/导入 11 项、SSH/SFTP/传输协议 32 项、终端 7 项、应用 19 项、编辑器 10 项、Win32 2 项，共 81 项；另有 4 项手动截图、1 项本机大传输与 1 项真实 Linux 检查（默认忽略）。流水线阶段的 63 项回归见 `target/pipeline-final-workspace-tests.log`，鼠标支持补齐后的 68 项见 `target/terminal-input-workspace-tests.log`，网络故障补齐后的 76 项见 `target/network-fault-workspace-tests.log`，Agent 异常处理后的 81 项见 `target/agent-final-workspace-tests.log`。
 - 新增流水线协议回归：独立延迟和乱序回复下的有界请求数、短读补齐、未知大小和空文件、长度不一致/无效回复拒绝发布、写入失败保留原文档，以及上传/下载取消后临时文件清理与同一 SFTP 通道复用。
 - 新增测试覆盖分屏等待握手时主终端/SFTP继续工作、取消后晚到确认的关闭、单 PTY 重开与连接丢失、重置终端模式、重载期间继续编辑、拖选静止在视口外继续滚动和松开停止。
 - 新增 4 MiB 单次输入完整回显，同时另一 Shell 完成 8 次短输入；复现并修复批量双向写出阻塞，本机回环约 0.13 秒。另用 64 字节容量的模拟套接字验证双方同时写入 8 KiB 时仍能前进，关闭后不遗留读取任务。
@@ -137,6 +137,15 @@
 - 最终加强在途请求和超时期间交互的断言后，8 项相关测试复检通过，日志 `target/network-fault-focused-final.log`。Release 构建成功，独立测试版 `target/native-qa-network-20261201/shelly.exe` 为 13,321,728 字节，SHA-256 `40ecbd14c048dad5158bf7ee1c63218ac6a438229853e3075af7fefd5889e85e`；含独立 `data/`、源码与许可证，旧测试目录保留。
 - 已运行现有 Winc 离屏截图入口，检查中英文中断提示、长文本换行以及“另存到本地/重新载入远端”按钮，布局正常。截图 `target/preview-editor-interrupted-zh.png`、`target/preview-editor-interrupted-en.png`；日志 `target/network-fault-visual-tests.log`。这只是界面呈现检查，没有因此标记真实高 DPI/多屏已通过。
 - 故障发生后关闭的远端 SFTP 通道无法保证清理私有临时文件；测试只在操作结束后按本轮内存服务端的精确路径清理，没有把这种人工清理算作产品自动恢复。以上是本机可重复的协议与后端证据，真实 OpenSSH 上的网络故障、系统 Agent/Pageant、高 DPI/多屏和不同带宽下的长期运行仍需独立验收。
+
+## Agent 发现与异常恢复（2026-12-01）
+
+- 检查发现原 Agent 密钥枚举没有独立超时，前一个本地 Agent 不回复时会耗尽整体 SSH 认证预算，阻止尝试后续候选。现为每个候选的 session-bind/identities 阶段设置 2 秒合计上限；不完整/超大回复和超时后直接丢弃该流，避免迟到回复错配下一条请求。旧 Agent 明确拒绝 session-bind 扩展仍可继续枚举。
+- Agent 的签名阶段继续遵守主机配置的整体认证超时，没有把需要用户触摸硬件或确认签名的等待压缩到 2 秒。明确签名拒绝可尝试后续密钥/Agent，其他签名协议错误不再复用当前 Agent 连接。
+- 新增 5 项测试，覆盖绑定/枚举无响应、不完整绑定回复、超大身份回复、坏 Agent 后切换正常 Agent、空/锁定/不匹配身份、签名拒绝后恢复，以及真实 SSH 握手中 Ed25519/ECDSA P-256/RSA 的代理签名认证与 PTY 回显。Windows 独立随机命名管道验证无响应枚举及时返回 Agent 错误；既有命名管道/IdentitiesOnly 测试继续通过。临时测试密钥仅在本机测试进程内生成和使用。
+- 全工作区 **81 项通过、6 项默认忽略**，日志 `target/agent-final-workspace-tests.log`。SSH crate 全目标 Clippy 通过，仍有既有样式建议，日志 `target/agent-clippy.log`。上述代理服务端为测试实现，不等同系统 OpenSSH Agent 或官方 Pageant 已验收。
+- Release 构建通过，日志 `target/agent-release-build.log`。独立测试版 `target/native-qa-agent-20261201/shelly.exe` 为 13,326,848 字节，SHA-256 `0095132dd27326365a4ce4f5307889a8118ed361963fcf89fc41f2788e4eb9ec`，带独立空 `data/`、对应源码和许可证；此前测试目录保留。
+- 本机 Windows `ssh-agent` 服务为 Disabled/Stopped，没有修改服务状态；未发现运行中的 Pageant。官方便携 Pageant 0.85 已下载到 `target/agent-qa-tools/pageant-0.85.exe`，与官方 SHA-256 一致且 Authenticode 为 Valid（Simon Tatham）。验证记录 `target/agent-qa-tools/pageant-verification.json`。启动它的操作被自动审批以 `blocked by policy` 拒绝，因此没有启动 Pageant、装入测试密钥或修改用户密钥，也未改用其他途径绕过；真实 Pageant 验收仍待执行。
 
 ## 下一阶段与未完成验收
 

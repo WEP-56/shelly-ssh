@@ -20,9 +20,9 @@ use std::{
 };
 
 #[derive(Clone, Default)]
-struct Seen {
+pub(crate) struct Seen {
     connections: Arc<AtomicUsize>,
-    authentications: Arc<AtomicUsize>,
+    pub(crate) authentications: Arc<AtomicUsize>,
     closed: Arc<AtomicUsize>,
     sizes: Arc<Mutex<Vec<(u32, u32)>>>,
 }
@@ -162,9 +162,9 @@ impl server::Handler for Sshd {
     }
 }
 
-struct Fixture {
-    host: HostProfile,
-    seen: Seen,
+pub(crate) struct Fixture {
+    pub(crate) host: HostProfile,
+    pub(crate) seen: Seen,
     task: tokio::task::JoinHandle<()>,
 }
 impl Drop for Fixture {
@@ -173,7 +173,7 @@ impl Drop for Fixture {
     }
 }
 
-async fn fixture(key: Option<PublicKey>, reject_pty: bool) -> Fixture {
+pub(crate) async fn fixture(key: Option<PublicKey>, reject_pty: bool) -> Fixture {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = HostProfile {
         alias: "local-test-server".into(),

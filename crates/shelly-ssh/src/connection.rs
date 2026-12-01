@@ -8,7 +8,7 @@ use russh::{
     keys::{
         HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate,
         agent::{
-            AgentIdentity,
+            AgentIdentity, AgentSessionBinding,
             client::{AgentClient, AgentStream},
         },
     },
@@ -518,6 +518,10 @@ async fn authenticate_keys(
 
 type DynamicAgent = AgentClient<Box<dyn AgentStream + Send + Unpin>>;
 async fn authenticate_agent(handle: &mut Handle<SshHandler>, host: &HostProfile) -> Result<()> {
+    ensure!(
+        host.options.agent_socket.as_deref() != Some("none"),
+        "此主机已禁用 SSH Agent"
+    );
     let allowed = if host.options.identities_only {
         let paths: Vec<_> = host
             .key_path
@@ -539,10 +543,6 @@ async fn authenticate_agent(handle: &mut Handle<SshHandler>, host: &HostProfile)
     } else {
         None
     };
-    ensure!(
-        host.options.agent_socket.as_deref() != Some("none"),
-        "此主机已禁用 SSH Agent"
-    );
     let explicit = host
         .options
         .agent_socket
@@ -550,60 +550,119 @@ async fn authenticate_agent(handle: &mut Handle<SshHandler>, host: &HostProfile)
         .filter(|value| *value != "SSH_AUTH_SOCK");
     let from_env = std::env::var("SSH_AUTH_SOCK").ok();
     let endpoint = explicit.or(from_env.as_deref());
-    let mut agents: Vec<DynamicAgent> = Vec::new();
+    let mut agents: Vec<(&str, DynamicAgent)> = Vec::new();
+    let mut unavailable = Vec::new();
     #[cfg(windows)]
     {
         let pipe = endpoint.unwrap_or(r"\\.\pipe\openssh-ssh-agent");
-        if let Ok(Ok(agent)) = tokio::time::timeout(
+        match tokio::time::timeout(
             Duration::from_secs(2),
             AgentClient::connect_named_pipe(pipe),
         )
         .await
         {
-            agents.push(agent.dynamic());
+            Ok(Ok(agent)) => agents.push(("OpenSSH Agent", agent.dynamic())),
+            Ok(Err(error)) => unavailable.push(format!("OpenSSH Agent 连接失败：{error}")),
+            Err(_) => unavailable.push("OpenSSH Agent 连接超时".into()),
         }
         if explicit.is_none() {
-            if let Ok(Ok(agent)) =
-                tokio::time::timeout(Duration::from_secs(2), AgentClient::connect_pageant()).await
+            match tokio::time::timeout(Duration::from_secs(2), AgentClient::connect_pageant()).await
             {
-                agents.push(agent.dynamic());
+                Ok(Ok(agent)) => agents.push(("Pageant", agent.dynamic())),
+                Ok(Err(error)) => unavailable.push(format!("Pageant 连接失败：{error}")),
+                Err(_) => unavailable.push("Pageant 连接超时".into()),
             }
         }
     }
     #[cfg(unix)]
     {
         let endpoint = endpoint.context("未配置 SSH_AUTH_SOCK")?;
-        agents.push(
+        agents.push((
+            "SSH Agent",
             tokio::time::timeout(Duration::from_secs(2), AgentClient::connect_uds(endpoint))
                 .await??
                 .dynamic(),
-        );
+        ));
     }
-    ensure!(!agents.is_empty(), "未找到可用的 OpenSSH Agent 或 Pageant");
-    let hash = handle.best_supported_rsa_hash().await?.flatten();
-    for agent in &mut agents {
-        if let Some(binding) = handle.agent_session_binding() {
-            let _ = agent.bind_session(binding, false).await;
+    authenticate_agent_candidates(handle, host, allowed.as_deref(), agents, unavailable).await
+}
+
+/// Discovery is local and should not consume the entire SSH authentication timeout.
+/// After a timeout or partial protocol failure, discard this agent stream before
+/// moving to the next candidate; its late reply must never become another request's reply.
+async fn agent_identities(
+    agent: &mut DynamicAgent,
+    binding: Option<&AgentSessionBinding>,
+) -> Result<Vec<AgentIdentity>> {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        if let Some(binding) = binding {
+            match agent.bind_session(binding, false).await {
+                Ok(()) | Err(russh::keys::Error::AgentFailure) => {} // Unsupported extension.
+                Err(error) => return Err(error.into()),
+            }
         }
-        let Ok(identities) = agent.request_identities().await else {
-            continue;
+        Ok(agent.request_identities().await?)
+    })
+    .await
+    .context("Agent 密钥读取超时")?
+}
+
+async fn authenticate_agent_candidates(
+    handle: &mut Handle<SshHandler>,
+    host: &HostProfile,
+    allowed: Option<&[russh::keys::PublicKey]>,
+    agents: Vec<(&str, DynamicAgent)>,
+    mut failures: Vec<String>,
+) -> Result<()> {
+    let hash = handle.best_supported_rsa_hash().await?.flatten();
+    for (label, mut agent) in agents {
+        let identities = match agent_identities(&mut agent, handle.agent_session_binding()).await {
+            Ok(identities) => identities,
+            Err(error) => {
+                failures.push(format!("{label}：{error:#}"));
+                continue;
+            }
         };
+        if identities.is_empty() {
+            failures.push(format!(
+                "{label} 未提供可用密钥，请检查是否已加载密钥并解锁"
+            ));
+            continue;
+        }
+        let mut tried = false;
         for identity in identities {
             if let AgentIdentity::PublicKey { key, .. } = identity {
-                if allowed.as_ref().is_some_and(|keys| !keys.contains(&key)) {
+                if allowed.is_some_and(|keys| !keys.contains(&key)) {
                     continue;
                 }
-                if handle
-                    .authenticate_publickey_with(&host.username, key, hash, agent)
+                tried = true;
+                match handle
+                    .authenticate_publickey_with(&host.username, key, hash, &mut agent)
                     .await
-                    .is_ok_and(|auth| auth.success())
                 {
-                    return Ok(());
+                    Ok(auth) if auth.success() => return Ok(()),
+                    Ok(_) => {}
+                    Err(error) => {
+                        failures.push(format!("{label} 签名失败：{error}"));
+                        // An explicit refusal leaves the framing valid. Other errors
+                        // may have consumed only part of a reply; do not reuse it.
+                        if !matches!(
+                            error,
+                            russh::AgentAuthError::Key(russh::keys::Error::AgentFailure)
+                        ) {
+                            break;
+                        }
+                    }
                 }
             }
         }
+        failures.push(if tried {
+            format!("{label} 中的密钥未获服务器接受")
+        } else {
+            format!("{label} 没有与当前 IdentityFile 匹配的普通公钥")
+        });
     }
-    bail!("Agent 中的密钥未获服务器接受")
+    bail!("SSH Agent 认证失败：{}", failures.join("；"))
 }
 
 pub fn expand_home(path: &str) -> Result<PathBuf> {
@@ -616,3 +675,7 @@ pub fn expand_home(path: &str) -> Result<PathBuf> {
         Ok(PathBuf::from(path))
     }
 }
+
+#[cfg(test)]
+#[path = "tests/agent.rs"]
+mod agent_tests;
