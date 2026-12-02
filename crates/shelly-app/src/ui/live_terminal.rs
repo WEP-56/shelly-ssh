@@ -124,6 +124,7 @@ pub fn render(
             if link.is_some() {
                 ui.set_cursor(CursorIcon::Pointer);
             }
+            focus |= canvas.focused();
             if !modal_open
                 && (canvas.clicked()
                     || canvas.secondary_clicked()

@@ -5,13 +5,14 @@
 //! 4. `RemoveHostAlert`：移除主机二次确认框
 
 use cpui::{FileDialog, IconName, Key, Ui, t};
-use shelly_domain::{AuthMethod, HostProfile, UserPreferences};
+use shelly_domain::{AuthMethod, HostProfile, SnippetItem, UserPreferences};
 use zeroize::Zeroizing;
 
 pub const DIALOG_PALETTE: &str = "shelly-command-palette";
 pub const DIALOG_HOST_EDITOR: &str = "shelly-host-editor";
 pub const DIALOG_PREFERENCES: &str = "shelly-preferences";
 pub const DIALOG_REMOVE_HOST: &str = "shelly-remove-host";
+pub const DIALOG_REMOVE_SNIPPET: &str = "shelly-remove-snippet";
 
 /// 新建 / 编辑主机表单状态。
 #[derive(Clone)]
@@ -105,7 +106,23 @@ pub enum PrefsTab {
     Connections,
     Mcp,
     Shortcuts,
+    Snippets,
     About,
+}
+
+#[derive(Debug, Default)]
+pub struct SnippetFormState {
+    pub editing_id: Option<String>,
+    pub label: String,
+    pub command: String,
+}
+
+impl SnippetFormState {
+    pub fn clear(&mut self) {
+        self.editing_id = None;
+        self.label.clear();
+        self.command.clear();
+    }
 }
 
 #[derive(Debug, Default)]
@@ -118,11 +135,17 @@ pub struct ModalActions {
     pub open_new_host: bool,
     pub save_host_form: bool,
     pub confirm_remove_host: bool,
+    pub request_remove_snippet: Option<String>,
+    pub confirm_remove_snippet: bool,
+    pub snippets_changed: bool,
     pub toggle_split: bool,
     pub toggle_sftp: bool,
     pub toggle_ide_mode: bool,
     pub open_preferences: bool,
     pub prefs_changed: bool,
+    pub check_updates: bool,
+    pub auto_check_updates_changed: Option<bool>,
+    pub open_release_url: Option<String>,
     pub import_ssh_config: bool,
 }
 
@@ -150,7 +173,11 @@ pub fn render_modals(
     prefs_query: &mut String,
     startup_enabled: bool,
     startup_busy: bool,
+    update_status: &crate::updates::Status,
+    snippets: &mut Vec<SnippetItem>,
+    snippet_form: &mut SnippetFormState,
     remove_target_alias: Option<&str>,
+    remove_snippet_label: Option<&str>,
 ) -> ModalActions {
     let mut actions = ModalActions::default();
     let theme = ui.theme();
@@ -505,6 +532,9 @@ pub fn render_modals(
         prefs_query,
         startup_enabled,
         startup_busy,
+        update_status,
+        snippets,
+        snippet_form,
         &mut actions,
     );
     // ==================== 4. Remove Host Alert Dialog ====================
@@ -521,6 +551,22 @@ pub fn render_modals(
         .confirmed();
     if confirmed {
         actions.confirm_remove_host = true;
+    }
+    let confirmed_snippet = ui
+        .alert_dialog(
+            DIALOG_REMOVE_SNIPPET,
+            t!(
+                "snippets-remove-title",
+                label = remove_snippet_label.unwrap_or("")
+            ),
+        )
+        .description(t!("snippets-remove-description"))
+        .cancel(t!("common-cancel"))
+        .confirm(t!("snippets-delete"))
+        .danger()
+        .confirmed();
+    if confirmed_snippet {
+        actions.confirm_remove_snippet = true;
     }
 
     actions

@@ -39,6 +39,7 @@ pub fn render_terminal_stage(
     host: Option<&HostProfile>,
     palette: TerminalPalette,
     font_size: u32,
+    split_primary_width: &mut f32,
 ) -> TerminalActions {
     let mut actions = TerminalActions::default();
     let (Some(session), Some(host)) = (session, host) else {
@@ -48,13 +49,52 @@ pub fn render_terminal_stage(
 
     let session_key = session.id.clone();
     ui.key(&session_key, |ui| {
-        ui.row().fill().gap(8).children(|ui| {
-            let split_mode = session.split_mode && session.secondary.is_some();
-            let active_slot = session.active_pane;
+        let split_mode = session.split_mode && session.secondary.is_some();
+        let active_slot = session.active_pane;
+        let mut focus_slot = None;
 
-            let mut focus_slot = None;
+        if split_mode {
+            let minimum = responsive_split_minimum(ui.available_width());
+            ui.resizable(split_primary_width)
+                .min(minimum)
+                .first(|ui| {
+                    ui.key("pane-primary", |ui| {
+                        if render_terminal_box(
+                            ui,
+                            TAG_TERM_PRIMARY,
+                            &mut session.primary,
+                            host,
+                            palette,
+                            font_size,
+                            active_slot == PaneSlot::Primary,
+                            true,
+                            &mut actions,
+                        ) {
+                            focus_slot = Some(PaneSlot::Primary);
+                        }
+                    });
+                })
+                .second(|ui| {
+                    if let Some(sec) = &mut session.secondary {
+                        ui.key("pane-secondary", |ui| {
+                            if render_terminal_box(
+                                ui,
+                                TAG_TERM_SECONDARY,
+                                sec,
+                                host,
+                                palette,
+                                font_size,
+                                active_slot == PaneSlot::Secondary,
+                                true,
+                                &mut actions,
+                            ) {
+                                focus_slot = Some(PaneSlot::Secondary);
+                            }
+                        });
+                    }
+                });
+        } else {
             ui.key("pane-primary", |ui| {
-                let is_active = !split_mode || active_slot == PaneSlot::Primary;
                 if render_terminal_box(
                     ui,
                     TAG_TERM_PRIMARY,
@@ -62,39 +102,24 @@ pub fn render_terminal_stage(
                     host,
                     palette,
                     font_size,
-                    is_active,
-                    split_mode,
+                    true,
+                    false,
                     &mut actions,
                 ) {
                     focus_slot = Some(PaneSlot::Primary);
                 }
             });
+        }
 
-            if split_mode && let Some(sec) = &mut session.secondary {
-                ui.key("pane-secondary", |ui| {
-                    let is_active = active_slot == PaneSlot::Secondary;
-                    if render_terminal_box(
-                        ui,
-                        TAG_TERM_SECONDARY,
-                        sec,
-                        host,
-                        palette,
-                        font_size,
-                        is_active,
-                        true,
-                        &mut actions,
-                    ) {
-                        focus_slot = Some(PaneSlot::Secondary);
-                    }
-                });
-            }
-
-            if let Some(slot) = focus_slot {
-                session.active_pane = slot;
-            }
-        });
+        if let Some(slot) = focus_slot {
+            session.active_pane = slot;
+        }
     });
     actions
+}
+
+fn responsive_split_minimum(width: f32) -> f32 {
+    ((width - 5.0).max(0.0) / 2.0).min(180.0)
 }
 
 /// Remote IDE 模式右下方的可拖拽高度 + 可一键折叠终端抽屉 (`ResizableBottomTerminal`)。
@@ -106,6 +131,7 @@ pub fn render_bottom_terminal_drawer(
     host: Option<&HostProfile>,
     palette: TerminalPalette,
     font_size: u32,
+    split_primary_width: &mut f32,
 ) -> TerminalActions {
     let mut actions = TerminalActions::default();
     let effective_h = if *collapsed {
@@ -269,7 +295,14 @@ pub fn render_bottom_terminal_drawer(
             // 2. 内嵌同一个终端舞台（切换模式零重连、零丢历史！）
             if !*collapsed {
                 ui.column().fill().children(|ui| {
-                    let sub = render_terminal_stage(ui, session, host, palette, font_size);
+                    let sub = render_terminal_stage(
+                        ui,
+                        session,
+                        host,
+                        palette,
+                        font_size,
+                        split_primary_width,
+                    );
                     if sub.open_quick_connect {
                         actions.open_quick_connect = true;
                     }
@@ -434,6 +467,7 @@ fn render_terminal_box(
                     }
                 });
 
+            clicked_focus |= canvas.focused();
             if canvas.hovered() {
                 ui.set_cursor(CursorIcon::Text);
             }

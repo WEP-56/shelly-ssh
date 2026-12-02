@@ -6,6 +6,7 @@ struct DrawerApp {
     session: SessionTab,
     height: f32,
     collapsed: bool,
+    split_primary_width: f32,
     modal: bool,
 }
 impl App for DrawerApp {
@@ -24,6 +25,7 @@ impl App for DrawerApp {
                 Some(&host),
                 crate::theme::terminal_palette(AppearanceMode::Paper, TerminalTone::Ink),
                 13,
+                &mut self.split_primary_width,
             );
             if actions.toggle_split {
                 self.session.toggle_split(&host);
@@ -49,6 +51,7 @@ impl Driver {
                 session: SessionTab::new(&HostProfile::default(), 1),
                 height: 190.,
                 collapsed: false,
+                split_primary_width: 360.0,
                 modal: false,
             },
             ctx: Context::new(crate::theme::paper_theme(true)),
@@ -173,4 +176,29 @@ fn drawer_handle_tracks_outside_header_and_stops_on_release_focus_loss_and_modal
     d.frame();
     assert_eq!(d.app.height, 110.);
     d.release();
+}
+
+#[test]
+fn split_terminal_divider_resizes_the_primary_pane() {
+    let mut d = Driver::new(1.0);
+    let host = d.app.session.host.clone();
+    d.app.session.toggle_split(&host);
+    d.frame();
+    d.frame();
+    let divider_x = 362.0;
+    let terminal_y = 520.0;
+    d.ctx.input.pointer = Some((divider_x, terminal_y));
+    assert_eq!(d.frame(), CursorIcon::ResizeHorizontal);
+    assert!(d.ctx.pointer_grabbed());
+
+    d.press(divider_x, terminal_y);
+    d.ctx.input.pointer = Some((divider_x + 56.0, terminal_y));
+    d.frame();
+    assert!(d.app.split_primary_width > 400.0);
+
+    d.release();
+    let resized = d.app.split_primary_width;
+    d.ctx.input.pointer = Some((divider_x - 100.0, terminal_y));
+    d.frame();
+    assert_eq!(d.app.split_primary_width, resized);
 }

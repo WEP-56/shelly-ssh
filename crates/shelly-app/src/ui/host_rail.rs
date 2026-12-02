@@ -27,7 +27,7 @@ pub fn render_host_rail(
     let theme = ui.theme();
 
     ui.column()
-        .w(192)
+        .w_fill()
         .h_fill()
         .p(8)
         .gap(8)

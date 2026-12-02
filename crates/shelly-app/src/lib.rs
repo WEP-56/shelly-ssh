@@ -13,6 +13,7 @@ mod files;
 pub mod i18n;
 pub mod theme;
 pub mod ui;
+mod updates;
 mod window_state;
 
 use shelly_terminal::ConnectionState;
@@ -27,8 +28,8 @@ use ui::auth::{AuthPrompt, DIALOG_AUTH};
 
 use cpui::{App, Bitmap, Edges, Frame, Locale, Options, Rect, Shortcut, ToastPosition, Ui, t};
 use shelly_domain::{
-    AppLanguage, AuthMethod, HostProfile, HostStatus, RemoteFile, RemoteFileKind, RouteConfig,
-    SnippetItem, UserPreferences, demo_host_files, find_remote_file,
+    AppLanguage, AppearanceMode, AuthMethod, HostProfile, HostStatus, RemoteFile, RemoteFileKind,
+    RouteConfig, SnippetItem, UserPreferences, demo_host_files, find_remote_file,
 };
 use shelly_editor::EditorDocument;
 use shelly_terminal::{PaneSlot, SessionTab};
@@ -36,21 +37,27 @@ use shelly_vault::{VaultSnapshot, VaultStore};
 use shelly_win32::{WindowHitTest, WindowInput};
 
 use crate::i18n::install_translations;
-use crate::theme::{obsidian_theme, paper_theme, terminal_palette, to_cpui_appearance};
-use crate::ui::editor_area::{TAG_REMOTE_EDITOR, paint_remote_editor, render_remote_editor_area};
+use crate::theme::{appearance_theme, terminal_palette, to_cpui_appearance};
+use crate::ui::editor_area::{
+    EditorActions, TAG_REMOTE_EDITOR, paint_remote_editor, render_remote_editor_area,
+};
 use crate::ui::host_rail::render_host_rail;
 use crate::ui::modals::{
-    DIALOG_HOST_EDITOR, DIALOG_PALETTE, DIALOG_PREFERENCES, DIALOG_REMOVE_HOST, HostFormState,
-    PrefsTab, render_modals,
+    DIALOG_HOST_EDITOR, DIALOG_PALETTE, DIALOG_PREFERENCES, DIALOG_REMOVE_HOST,
+    DIALOG_REMOVE_SNIPPET, HostFormState, PrefsTab, SnippetFormState, render_modals,
 };
-use crate::ui::sftp_box::render_sftp_box;
+use crate::ui::sftp_box::{SftpActions, render_sftp_box};
 use crate::ui::terminal_stage::{
-    TAG_TERM_PRIMARY, TAG_TERM_SECONDARY, paint_terminal_pane, render_bottom_terminal_drawer,
-    render_terminal_stage,
+    TAG_TERM_PRIMARY, TAG_TERM_SECONDARY, TerminalActions, paint_terminal_pane,
+    render_bottom_terminal_drawer, render_terminal_stage,
 };
 use crate::ui::titlebar::{TITLEBAR_HEIGHT, TitlebarProps, render_titlebar};
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../icon.png");
+
+fn responsive_split_minimum(width: f32) -> f32 {
+    ((width - 5.0).max(0.0) / 2.0).min(180.0)
+}
 
 /// 启动 Shelly 桌面主窗口。
 pub fn run() -> anyhow::Result<()> {
@@ -84,8 +91,8 @@ pub fn run_with_options(launch: LaunchOptions) -> anyhow::Result<()> {
 
     install_translations(prefs.language);
 
-    let light = paper_theme(prefs.compact);
-    let dark = obsidian_theme(prefs.compact);
+    let light = appearance_theme(prefs.light_theme, prefs.compact);
+    let dark = appearance_theme(prefs.dark_theme, prefs.compact);
     let locale = match prefs.language {
         AppLanguage::ZhCn => Locale::zh_cn(),
         AppLanguage::EnUs => Locale::en(),
@@ -100,7 +107,7 @@ pub fn run_with_options(launch: LaunchOptions) -> anyhow::Result<()> {
         .min_size(720, 460)
         .decorations(false)
         .themes(light, dark)
-        .appearance(to_cpui_appearance(prefs.appearance))
+        .appearance(to_cpui_appearance(prefs.appearance_setting))
         .locale(locale);
     if let Some(bmp) = icon.clone() {
         options = options.icon(bmp);
@@ -108,7 +115,9 @@ pub fn run_with_options(launch: LaunchOptions) -> anyhow::Result<()> {
 
     let shutdown_vault = vault.clone();
     let mut app = ShellyApp::from_snapshot(vault, snapshot, icon, false);
-    app.start_background = launch.background;
+    // MCP is normally supervised from the tray; --headless remains available for
+    // deployments that require a windowless stdio process.
+    app.start_background = launch.background || launch.mcp;
     app.mcp_mode = launch.mcp;
     let result = cpui::run(options, app).map_err(|error| anyhow::anyhow!("{error}"));
     // The UI is closed now. Network tasks may still own Vault clones, so waiting
@@ -136,6 +145,11 @@ pub struct ShellyApp {
     pub hosts: Vec<HostProfile>,
     pub snippets: Vec<SnippetItem>,
     pub prefs: UserPreferences,
+    active_theme: AppearanceMode,
+    update_status: updates::Status,
+    update_tx: mpsc::Sender<updates::Status>,
+    update_rx: mpsc::Receiver<updates::Status>,
+    auto_update_check_started: bool,
 
     pub sessions: Vec<SessionTab>,
     pub active_session_id: String,
@@ -163,6 +177,7 @@ pub struct ShellyApp {
 
     pub host_filter: String,
     pub bottom_term_collapsed: bool,
+    layout_preferences_dirty: bool,
 
     // 模态框表单与游标状态
     pub palette_query: String,
@@ -171,6 +186,8 @@ pub struct ShellyApp {
     pub prefs_tab: PrefsTab,
     pub prefs_query: String,
     pub pending_remove_host_id: Option<String>,
+    pub snippet_form: SnippetFormState,
+    pub pending_remove_snippet_id: Option<String>,
 }
 
 impl ShellyApp {
@@ -469,6 +486,10 @@ impl ShellyApp {
         let hosts = snapshot.hosts;
         let snippets = snapshot.snippets;
         let prefs = snapshot.preferences;
+        let active_theme = prefs.theme_for(matches!(
+            prefs.appearance_setting,
+            shelly_domain::AppearanceSetting::Dark
+        ));
 
         let mut sessions = Vec::new();
         if demo && let Some(first) = hosts.first() {
@@ -507,6 +528,7 @@ impl ShellyApp {
         let active_doc_id = documents.first().map(|d| d.id.clone()).unwrap_or_default();
 
         let (backend_tx, backend_rx) = mpsc::channel();
+        let (update_tx, update_rx) = mpsc::channel();
         Self {
             demo,
             backend_events: None,
@@ -523,6 +545,11 @@ impl ShellyApp {
             hosts: hosts.clone(),
             snippets,
             prefs,
+            active_theme,
+            update_status: updates::Status::Idle,
+            update_tx,
+            update_rx,
+            auto_update_check_started: false,
             sessions,
             workspace_id: active_session_id.clone(),
             active_session_id,
@@ -556,13 +583,35 @@ impl ShellyApp {
             geometry_changed: None,
             host_filter: String::new(),
             bottom_term_collapsed: false,
+            layout_preferences_dirty: false,
             palette_query: String::new(),
             palette_cursor: 0,
             host_form: HostFormState::new_blank(),
             prefs_tab: PrefsTab::General,
             prefs_query: String::new(),
             pending_remove_host_id: None,
+            snippet_form: SnippetFormState::default(),
+            pending_remove_snippet_id: None,
         }
+    }
+
+    fn poll_updates(&mut self) {
+        while let Ok(status) = self.update_rx.try_recv() {
+            self.update_status = status;
+        }
+    }
+
+    fn check_for_updates(&mut self, waker: cpui::Waker) {
+        if matches!(self.update_status, updates::Status::Checking) {
+            return;
+        }
+        self.update_status = updates::Status::Checking;
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let status = updates::check_latest_release();
+            let _ = tx.send(status);
+            waker.wake();
+        });
     }
 
     fn persist_state(&self) {
@@ -572,6 +621,120 @@ impl ShellyApp {
             preferences: self.prefs.clone(),
         };
         let _ = self.vault.save(&snap);
+    }
+
+    fn render_workspace_contents(
+        &mut self,
+        ui: &mut Ui<'_>,
+        active_idx: Option<usize>,
+        active_session_id: &str,
+        ide_mode: bool,
+    ) -> (SftpActions, TerminalActions, EditorActions) {
+        let mut sftp_actions = SftpActions::default();
+        let mut term_actions = TerminalActions::default();
+        let mut editor_actions = EditorActions::default();
+        let host_snapshot = active_idx.map(|index| self.sessions[index].host.clone());
+        let files_snapshot = self.workspace.files.as_slice();
+        let palette = terminal_palette(self.active_theme, self.prefs.terminal_tone);
+        let font_size = self.prefs.terminal_font_size;
+        let mut split_primary_width = self.prefs.terminal_split_width;
+
+        if ide_mode {
+            let available_width = ui.available_width();
+            let mut explorer_width = self.prefs.ide_explorer_width;
+            let mut bottom_terminal_height = self.prefs.bottom_terminal_height;
+            let mut bottom_terminal_collapsed = self.bottom_term_collapsed;
+            ui.resizable(&mut explorer_width)
+                .min(responsive_split_minimum(available_width))
+                .max(340.0)
+                .first(|ui| {
+                    sftp_actions = render_sftp_box(
+                        ui,
+                        host_snapshot.as_ref(),
+                        files_snapshot,
+                        &mut self.workspace.selected_file_id,
+                        true,
+                        active_session_id,
+                        &self.workspace.root,
+                        !self.workspace.loading.is_empty(),
+                        self.workspace.error.as_deref(),
+                        &self.workspace.transfers,
+                        &self.workspace.expanded,
+                        self.workspace.tree_epoch,
+                    );
+                })
+                .second(|ui| {
+                    ui.column().fill().gap(8).overflow_hidden().children(|ui| {
+                        editor_actions = render_remote_editor_area(
+                            ui,
+                            &mut self.workspace.documents,
+                            &self.workspace.active_doc_id,
+                            host_snapshot.as_ref(),
+                        );
+
+                        let sess_mut = active_idx.and_then(|i| self.sessions.get_mut(i));
+                        term_actions = render_bottom_terminal_drawer(
+                            ui,
+                            &mut bottom_terminal_height,
+                            &mut bottom_terminal_collapsed,
+                            sess_mut,
+                            host_snapshot.as_ref(),
+                            palette,
+                            font_size,
+                            &mut split_primary_width,
+                        );
+                    });
+                });
+            self.prefs.ide_explorer_width = explorer_width;
+            self.prefs.bottom_terminal_height = bottom_terminal_height;
+            self.bottom_term_collapsed = bottom_terminal_collapsed;
+        } else if self.prefs.sftp_open {
+            let available_width = ui.available_width();
+            let mut terminal_width = available_width - self.prefs.classic_sftp_width - 5.0;
+            ui.resizable(&mut terminal_width)
+                .min(responsive_split_minimum(available_width))
+                .first(|ui| {
+                    let sess_mut = active_idx.and_then(|i| self.sessions.get_mut(i));
+                    term_actions = render_terminal_stage(
+                        ui,
+                        sess_mut,
+                        host_snapshot.as_ref(),
+                        palette,
+                        font_size,
+                        &mut split_primary_width,
+                    );
+                })
+                .second(|ui| {
+                    sftp_actions = render_sftp_box(
+                        ui,
+                        host_snapshot.as_ref(),
+                        files_snapshot,
+                        &mut self.workspace.selected_file_id,
+                        false,
+                        active_session_id,
+                        &self.workspace.root,
+                        !self.workspace.loading.is_empty(),
+                        self.workspace.error.as_deref(),
+                        &self.workspace.transfers,
+                        &self.workspace.expanded,
+                        self.workspace.tree_epoch,
+                    );
+                });
+            self.prefs.classic_sftp_width = available_width - terminal_width - 5.0;
+        } else {
+            let sess_mut = active_idx.and_then(|i| self.sessions.get_mut(i));
+            term_actions = render_terminal_stage(
+                ui,
+                sess_mut,
+                host_snapshot.as_ref(),
+                palette,
+                font_size,
+                &mut split_primary_width,
+            );
+        }
+
+        self.prefs.terminal_split_width = split_primary_width;
+        (sftp_actions, term_actions, editor_actions)
     }
 
     fn next_id(&mut self) -> u64 {
@@ -1197,10 +1360,11 @@ impl ShellyApp {
 
     fn apply_preferences(&mut self, ui: &mut Ui<'_>) {
         ui.set_themes(
-            paper_theme(self.prefs.compact),
-            obsidian_theme(self.prefs.compact),
+            appearance_theme(self.prefs.light_theme, self.prefs.compact),
+            appearance_theme(self.prefs.dark_theme, self.prefs.compact),
         );
-        ui.set_appearance(to_cpui_appearance(self.prefs.appearance));
+        ui.set_appearance(to_cpui_appearance(self.prefs.appearance_setting));
+        self.active_theme = self.prefs.theme_for(ui.theme().is_dark());
         ui.set_language(self.prefs.language.tag());
         self.persist_state();
     }
@@ -1415,7 +1579,18 @@ impl App for ShellyApp {
         }
         self.poll_backend(ui);
         let waker = ui.waker();
-        self.vault.set_waker(move || waker.wake());
+        self.vault.set_waker({
+            let waker = waker.clone();
+            move || waker.wake()
+        });
+        self.poll_updates();
+        if !self.auto_update_check_started {
+            self.auto_update_check_started = true;
+            if self.prefs.auto_check_updates {
+                self.check_for_updates(waker.clone());
+            }
+        }
+        self.active_theme = self.prefs.theme_for(ui.theme().is_dark());
         for error in self.vault.take_errors() {
             ui.toast(error).danger();
         }
@@ -1501,14 +1676,22 @@ impl App for ShellyApp {
             self.sessions.iter().map(|s| s.host_id.clone()).collect();
 
         self.hit_rects.clear();
+        let layout_widths_before = (
+            self.prefs.host_sidebar_width,
+            self.prefs.classic_sftp_width,
+            self.prefs.ide_explorer_width,
+            self.prefs.terminal_split_width,
+        );
         let theme = ui.theme();
 
         // ==================== 窗口主骨架 ====================
         let mut title_actions = Default::default();
         let mut rail_actions = Default::default();
-        let mut sftp_actions = Default::default();
-        let mut term_actions = Default::default();
-        let mut editor_actions = Default::default();
+        let mut workspace_actions = (
+            SftpActions::default(),
+            TerminalActions::default(),
+            EditorActions::default(),
+        );
 
         ui.column()
             .fill()
@@ -1531,7 +1714,7 @@ impl App for ShellyApp {
                     &mut self.hit_rects,
                 );
 
-                // 2. 无分割线岛屿式主工作区 (`padding: 8px, top: 2px, gap: 8px`)
+                // 2. 主工作区：侧栏使用可键盘访问的 splitter 控件，内容区保持弹性填充。
                 ui.row()
                     .fill()
                     .padding(Edges {
@@ -1543,91 +1726,54 @@ impl App for ShellyApp {
                     .gap(8)
                     .overflow_hidden()
                     .children(|ui| {
-                        // 第 1 列：左侧设备栏（Classic 与 IDE 模式下位置恒定不变！）
                         if self.prefs.sidebar_open {
-                            rail_actions = render_host_rail(
-                                ui,
-                                &self.hosts,
-                                &mut self.host_filter,
-                                &active_host_id,
-                                &active_session_host_ids,
-                            );
-                        }
-
-                        let host_snapshot =
-                            active_idx.map(|index| self.sessions[index].host.clone());
-                        let files_snapshot = &self.workspace.files;
-                        let term_pal =
-                            terminal_palette(self.prefs.appearance, self.prefs.terminal_tone);
-
-                        // 点击变幻工作区：Remote IDE 模式 vs Classic 经典终端模式
-                        if ide_mode {
-                            // 第 2 列：文件树平滑移入左侧充当 Explorer 资源管理器
-                            sftp_actions = render_sftp_box(
-                                ui,
-                                host_snapshot.as_ref(),
-                                files_snapshot,
-                                &mut self.workspace.selected_file_id,
-                                true,
-                                &active_session_id,
-                                &self.workspace.root,
-                                !self.workspace.loading.is_empty(),
-                                self.workspace.error.as_deref(),
-                                &self.workspace.transfers,
-                                &self.workspace.expanded,
-                                self.workspace.tree_epoch,
-                            );
-
-                            // 第 3 列：上方多标签语法高亮编辑器 + 下方高度可拖拽终端抽屉
-                            ui.column().fill().gap(8).overflow_hidden().children(|ui| {
-                                editor_actions = render_remote_editor_area(
-                                    ui,
-                                    &mut self.workspace.documents,
-                                    &self.workspace.active_doc_id,
-                                    host_snapshot.as_ref(),
-                                );
-
-                                let sess_mut = active_idx.and_then(|i| self.sessions.get_mut(i));
-                                term_actions = render_bottom_terminal_drawer(
-                                    ui,
-                                    &mut self.prefs.bottom_terminal_height,
-                                    &mut self.bottom_term_collapsed,
-                                    sess_mut,
-                                    host_snapshot.as_ref(),
-                                    term_pal,
-                                    self.prefs.terminal_font_size,
-                                );
-                            });
+                            let mut sidebar_width = self.prefs.host_sidebar_width;
+                            ui.resizable(&mut sidebar_width)
+                                .min(136.0)
+                                .max(340.0)
+                                .first(|ui| {
+                                    rail_actions = render_host_rail(
+                                        ui,
+                                        &self.hosts,
+                                        &mut self.host_filter,
+                                        &active_host_id,
+                                        &active_session_host_ids,
+                                    );
+                                })
+                                .second(|ui| {
+                                    workspace_actions = self.render_workspace_contents(
+                                        ui,
+                                        active_idx,
+                                        &active_session_id,
+                                        ide_mode,
+                                    );
+                                });
+                            self.prefs.host_sidebar_width = sidebar_width;
                         } else {
-                            // Classic 视图：全尺寸终端舞台 + 右侧可选浮起 SFTP 文件盒
-                            let sess_mut = active_idx.and_then(|i| self.sessions.get_mut(i));
-                            term_actions = render_terminal_stage(
+                            workspace_actions = self.render_workspace_contents(
                                 ui,
-                                sess_mut,
-                                host_snapshot.as_ref(),
-                                term_pal,
-                                self.prefs.terminal_font_size,
+                                active_idx,
+                                &active_session_id,
+                                ide_mode,
                             );
-
-                            if self.prefs.sftp_open {
-                                sftp_actions = render_sftp_box(
-                                    ui,
-                                    host_snapshot.as_ref(),
-                                    files_snapshot,
-                                    &mut self.workspace.selected_file_id,
-                                    false,
-                                    &active_session_id,
-                                    &self.workspace.root,
-                                    !self.workspace.loading.is_empty(),
-                                    self.workspace.error.as_deref(),
-                                    &self.workspace.transfers,
-                                    &self.workspace.expanded,
-                                    self.workspace.tree_epoch,
-                                );
-                            }
                         }
                     });
             });
+
+        let (sftp_actions, term_actions, editor_actions) = workspace_actions;
+        let widths_changed = self.prefs.host_sidebar_width != layout_widths_before.0
+            || self.prefs.classic_sftp_width != layout_widths_before.1
+            || self.prefs.ide_explorer_width != layout_widths_before.2
+            || self.prefs.terminal_split_width != layout_widths_before.3;
+        self.layout_preferences_dirty |= widths_changed;
+        let input_commits_resize = {
+            let input = ui.input();
+            input.released || input.focus_lost || !input.keys.is_empty()
+        };
+        if self.layout_preferences_dirty && input_commits_resize {
+            self.layout_preferences_dirty = false;
+            self.persist_state();
+        }
 
         // 3. 模态对话框层
         let remove_alias = self
@@ -1635,6 +1781,11 @@ impl App for ShellyApp {
             .as_ref()
             .and_then(|id| self.hosts.iter().find(|h| &h.id == id))
             .map(|h| h.alias.clone());
+        let remove_snippet_label = self
+            .pending_remove_snippet_id
+            .as_ref()
+            .and_then(|id| self.snippets.iter().find(|item| &item.id == id))
+            .map(|item| item.label.clone());
         let modal_actions = render_modals(
             ui,
             &self.hosts,
@@ -1646,8 +1797,41 @@ impl App for ShellyApp {
             &mut self.prefs_query,
             self.startup_enabled,
             self.startup_busy,
+            &self.update_status,
+            &mut self.snippets,
+            &mut self.snippet_form,
             remove_alias.as_deref(),
+            remove_snippet_label.as_deref(),
         );
+        if let Some(id) = modal_actions.request_remove_snippet {
+            self.pending_remove_snippet_id = Some(id);
+            ui.open_dialog(DIALOG_REMOVE_SNIPPET);
+        }
+        if modal_actions.snippets_changed {
+            self.persist_state();
+        }
+        if modal_actions.confirm_remove_snippet {
+            if let Some(id) = self.pending_remove_snippet_id.take()
+                && let Some(index) = self.snippets.iter().position(|item| item.id == id)
+            {
+                self.snippets.remove(index);
+                if self.snippet_form.editing_id.as_deref() == Some(id.as_str()) {
+                    self.snippet_form.clear();
+                }
+                self.persist_state();
+            }
+        }
+        if modal_actions.check_updates {
+            self.check_for_updates(waker.clone());
+        }
+        if modal_actions.auto_check_updates_changed == Some(true) {
+            self.check_for_updates(waker.clone());
+        }
+        if let Some(url) = modal_actions.open_release_url.as_deref() {
+            if updates::is_allowed_release_url(url) && !shelly_win32::clipboard::open_url(url) {
+                ui.toast(t!("updates-open-failed")).danger();
+            }
+        }
         if let Some(enabled) = modal_actions.startup {
             self.configure_startup(Some(enabled));
         }
@@ -2082,7 +2266,7 @@ impl App for ShellyApp {
     }
 
     fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
-        let term_pal = terminal_palette(self.prefs.appearance, self.prefs.terminal_tone);
+        let term_pal = terminal_palette(self.active_theme, self.prefs.terminal_tone);
         match tag {
             TAG_TERM_PRIMARY => {
                 if let Some(idx) = self.active_session_index() {
@@ -2129,12 +2313,8 @@ impl App for ShellyApp {
                     .find(|d| d.id == self.workspace.active_doc_id)
                     .or_else(|| self.workspace.documents.first())
                 {
-                    let is_dark = self.prefs.appearance == shelly_domain::AppearanceMode::Obsidian;
-                    let theme = if is_dark {
-                        obsidian_theme(self.prefs.compact)
-                    } else {
-                        paper_theme(self.prefs.compact)
-                    };
+                    let is_dark = self.active_theme.is_dark();
+                    let theme = appearance_theme(self.active_theme, self.prefs.compact);
                     paint_remote_editor(
                         frame,
                         rect,
@@ -2172,6 +2352,7 @@ fn update_file_content_in_tree(
 
 #[cfg(test)]
 mod tests {
+    use crate::theme::{obsidian_theme, paper_theme};
     use cpui::{Context, Offscreen, Shortcut};
     use shelly_domain::AppearanceMode;
     use std::time::{Duration, Instant};
@@ -2551,6 +2732,76 @@ mod tests {
         assert!(app.workspace.selected_file_id.is_none());
     }
 
+    struct TerminalFocusProbe {
+        session: SessionTab,
+        split_width: f32,
+        button_focused: bool,
+    }
+
+    impl App for TerminalFocusProbe {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let host = self.session.host.clone();
+            ui.column().fill().children(|ui| {
+                let button = ui.button("Execute").response();
+                self.button_focused = button.focused();
+                render_terminal_stage(
+                    ui,
+                    Some(&mut self.session),
+                    Some(&host),
+                    terminal_palette(AppearanceMode::Paper, shelly_domain::TerminalTone::Ink),
+                    13,
+                    &mut self.split_width,
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn tab_runs_terminal_completion_and_text_input_remains_available() {
+        use cpui::{Context, Key, Offscreen};
+        use shelly_domain::HostProfile;
+
+        let mut session = SessionTab::new(&HostProfile::default(), 1);
+        session.primary.draft = "l".into();
+        let mut app = TerminalFocusProbe {
+            session,
+            split_width: 360.0,
+            button_focused: false,
+        };
+        let mut target = Offscreen::new(640.0, 420.0, 1.0).unwrap();
+        let mut ctx = Context::new(crate::theme::paper_theme(true));
+        ctx.frame(&mut target, &mut app);
+        ctx.frame(&mut target, &mut app);
+
+        ctx.input.pointer = Some((180.0, 180.0));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        ctx.frame(&mut target, &mut app);
+        ctx.input.pressed = false;
+        ctx.input.down = false;
+        ctx.input.released = true;
+        ctx.frame(&mut target, &mut app);
+
+        ctx.input.released = false;
+        ctx.input.keys.push(Key::Tab);
+        ctx.frame(&mut target, &mut app);
+        assert!(
+            !app.button_focused,
+            "the adjacent button should stay unfocused"
+        );
+        assert_eq!(
+            app.session.primary.draft, "ls",
+            "Tab should reach terminal completion"
+        );
+
+        ctx.input.text.push('x');
+        ctx.frame(&mut target, &mut app);
+        assert_eq!(
+            app.session.primary.draft, "lsx",
+            "the terminal should continue receiving text after Tab"
+        );
+    }
+
     #[test]
     fn focused_live_canvas_sends_text_and_ctrl_c_but_auth_dialog_captures_input() {
         use shelly_terminal::{
@@ -2668,6 +2919,107 @@ mod tests {
     }
 
     #[test]
+    fn resizable_panels_drag_and_fit_the_minimum_window_in_both_layouts() {
+        fn splitters(ctx: &Context) -> Vec<(f32, f32, f32, f32)> {
+            let mut rects: Vec<_> = ctx
+                .accessibility()
+                .nodes
+                .into_iter()
+                .filter(|(_, node)| node.role() == cpui::accesskit::Role::Splitter)
+                .filter_map(|(_, node)| {
+                    node.bounds().map(|bounds| {
+                        (
+                            bounds.x0 as f32,
+                            bounds.y0 as f32,
+                            bounds.x1 as f32,
+                            bounds.y1 as f32,
+                        )
+                    })
+                })
+                .collect();
+            rects.sort_by(|left, right| left.0.total_cmp(&right.0));
+            rects
+        }
+
+        fn drag_splitter(
+            ctx: &mut Context,
+            target: &mut Offscreen,
+            app: &mut ShellyApp,
+            splitter: (f32, f32, f32, f32),
+            delta_x: f32,
+        ) {
+            let at = (
+                (splitter.0 + splitter.2) * 0.5,
+                (splitter.1 + splitter.3) * 0.5,
+            );
+            ctx.input.pointer = Some(at);
+            assert_eq!(
+                ctx.frame(target, app).cursor,
+                cpui::CursorIcon::ResizeHorizontal
+            );
+            ctx.input.pressed = true;
+            ctx.input.down = true;
+            ctx.frame(target, app);
+            ctx.input.pointer = Some((at.0 + delta_x, at.1));
+            ctx.frame(target, app);
+            ctx.input.down = false;
+            ctx.input.released = true;
+            ctx.frame(target, app);
+        }
+
+        let mut target = Offscreen::new(720.0, 460.0, 1.0).unwrap();
+        let mut ctx = Context::new(paper_theme(true));
+        let mut app = ShellyApp::new_for_test();
+        app.prefs.sftp_open = true;
+        let host = app.sessions[0].host.clone();
+        app.sessions[0].toggle_split(&host);
+        for _ in 0..3 {
+            ctx.frame(&mut target, &mut app);
+        }
+
+        let classic_splitters = splitters(&ctx);
+        assert_eq!(
+            classic_splitters.len(),
+            3,
+            "host, terminal, and SFTP splitters"
+        );
+        for (x0, y0, x1, y1) in &classic_splitters {
+            assert!(*x0 >= 0.0 && *y0 >= 0.0 && *x1 <= 720.0 && *y1 <= 460.0);
+            assert!(*x1 > *x0 && *y1 > *y0);
+        }
+
+        let old_host_width = app.prefs.host_sidebar_width;
+        drag_splitter(&mut ctx, &mut target, &mut app, classic_splitters[0], 28.0);
+        assert!(app.prefs.host_sidebar_width > old_host_width);
+        assert!(!app.layout_preferences_dirty);
+
+        let classic_splitters = splitters(&ctx);
+        let old_sftp_width = app.prefs.classic_sftp_width;
+        let sftp_splitter = *classic_splitters.last().unwrap();
+        drag_splitter(&mut ctx, &mut target, &mut app, sftp_splitter, -24.0);
+        assert!(app.prefs.classic_sftp_width > old_sftp_width);
+
+        app.sessions[0].ide_mode = true;
+        for _ in 0..3 {
+            ctx.frame(&mut target, &mut app);
+        }
+        let ide_splitters = splitters(&ctx);
+        assert_eq!(
+            ide_splitters.len(),
+            3,
+            "host, Explorer, and terminal splitters"
+        );
+        for (x0, y0, x1, y1) in &ide_splitters {
+            assert!(*x0 >= 0.0 && *y0 >= 0.0 && *x1 <= 720.0 && *y1 <= 460.0);
+            assert!(*x1 > *x0 && *y1 > *y0);
+        }
+
+        let old_explorer_width = app.prefs.ide_explorer_width;
+        drag_splitter(&mut ctx, &mut target, &mut app, ide_splitters[1], 24.0);
+        assert!(app.prefs.ide_explorer_width > old_explorer_width);
+    }
+
+    #[test]
     fn offscreen_classic_and_remote_ide_morph_renders_cleanly() {
         let mut target = Offscreen::new(1080.0, 680.0, 1.0).expect("offscreen renderer");
         let mut ctx = Context::new(paper_theme(true));
@@ -2694,7 +3046,8 @@ mod tests {
         assert!(app.sessions[0].ide_mode);
 
         // 4. 切换为 Obsidian 深色主题再完整渲染一帧，验证双主题与无 panic/debug_assert
-        app.prefs.appearance = AppearanceMode::Obsidian;
+        app.prefs.appearance_setting = shelly_domain::AppearanceSetting::Dark;
+        app.prefs.dark_theme = AppearanceMode::Obsidian;
         ctx.frame(&mut target, &mut app);
     }
 
@@ -2763,6 +3116,7 @@ mod tests {
                 "",
             ),
             ("about", PrefsTab::About, false, false, 980., 640., ""),
+            ("snippets", PrefsTab::Snippets, false, false, 980., 640., ""),
             ("small-en", PrefsTab::General, false, true, 720., 460., ""),
             ("mcp-en", PrefsTab::Mcp, false, true, 980., 640., ""),
             ("search", PrefsTab::General, true, false, 980., 640., "密码"),
@@ -2776,10 +3130,10 @@ mod tests {
             } else {
                 AppLanguage::ZhCn
             };
-            app.prefs.appearance = if dark {
-                AppearanceMode::Obsidian
+            app.prefs.appearance_setting = if dark {
+                shelly_domain::AppearanceSetting::Dark
             } else {
-                AppearanceMode::Paper
+                shelly_domain::AppearanceSetting::Light
             };
             let _ = cpui::i18n::set_language(app.prefs.language.tag());
             let mut app = Preview(app);
@@ -2884,7 +3238,8 @@ mod tests {
             let mut target = Offscreen::new(920.0, 580.0, 1.5).expect("offscreen");
             let mut ctx = Context::new(obsidian_theme(true));
             let mut snap = VaultSnapshot::demo();
-            snap.preferences.appearance = AppearanceMode::Obsidian;
+            snap.preferences.appearance_setting = shelly_domain::AppearanceSetting::Dark;
+            snap.preferences.dark_theme = AppearanceMode::Obsidian;
             let mut app =
                 ShellyApp::from_snapshot(VaultStore::new_ephemeral(), snap, icon.clone(), true);
             ctx.frame(&mut target, &mut app);

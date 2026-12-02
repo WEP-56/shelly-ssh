@@ -5,6 +5,7 @@
 use cpui_render::Rect;
 pub mod clipboard;
 pub mod desktop;
+pub mod updates;
 
 /// 窗口顶栏与边框的原生命中测试区域（单位：系统逻辑像素，客户区坐标）。
 #[derive(Debug, Clone, Default)]

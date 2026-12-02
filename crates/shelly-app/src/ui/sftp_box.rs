@@ -1,6 +1,6 @@
 //! SFTP / Remote Explorer 文件树面板 (`SftpBox`)：
-//! - Classic 模式下位于最右侧（`width: 224`，纯白浮起卡片 + 阴影，顶栏带核心 `[IDE]` 变幻入口按钮）；
-//! - Remote IDE 模式下移入左侧第二列（`width: 212`，静音暖灰底色，充当远程代码资源管理器）。
+//! - Classic 模式下位于最右侧，作为可调宽度的文件盒；
+//! - Remote IDE 模式下移入左侧第二列，作为可调宽度的 Explorer 资源管理器。
 //! 两种形态共享同一份 `selected_file_id` 与 CPUI 虚拟化 `ui.tree()` 展开状态，切换瞬间零延迟！
 
 use cpui::{IconName, TreeUi, Ui, t};
@@ -44,7 +44,6 @@ pub fn render_sftp_box(
         return actions;
     };
     let theme = ui.theme();
-    let width = if is_ide_mode { 220.0 } else { 228.0 };
     let bg = if is_ide_mode {
         theme.muted
     } else {
@@ -53,7 +52,7 @@ pub fn render_sftp_box(
 
     let panel = ui
         .column()
-        .w(width)
+        .w_fill()
         .h_fill()
         .p(8)
         .gap(8)

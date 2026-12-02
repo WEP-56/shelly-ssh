@@ -913,7 +913,8 @@ impl Context {
 
         self.contain_modal_focus();
         self.apply_deferred_focus();
-        if self.input.keys.contains(&Key::Tab) {
+        // A focused widget may claim Tab for its own input (for example, terminal completion).
+        if self.input.keys.contains(&Key::Tab) && !self.key_claimed(Key::Tab) {
             self.move_focus();
         }
         self.move_in_menu();

@@ -232,6 +232,7 @@ impl Database {
             .optional()?
         {
             snapshot.preferences = serde_json::from_str(&json).context("偏好设置损坏")?;
+            snapshot.preferences.migrate_legacy_appearance();
         }
         Ok(snapshot)
     }

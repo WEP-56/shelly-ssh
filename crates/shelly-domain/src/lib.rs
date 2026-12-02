@@ -143,13 +143,79 @@ impl RemoteFile {
     }
 }
 
-/// 外观模式：Paper（档案暖纸白）与 Obsidian（曜石深墨黑）。
+/// Which UI color scheme is active. The selected theme palettes are stored separately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AppearanceSetting {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Built-in appearance themes. Paper and Obsidian retain their original serialized IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AppearanceMode {
     #[default]
     Paper,
     Obsidian,
+    WincDay,
+    WincPaper,
+    Sky,
+    PlainPaper,
+    Vermilion,
+    Mist,
+    SnowVeil,
+    LinenVeil,
+    WincNight,
+    WincSlate,
+    Ink,
+    Ember,
+    Midnight,
+    Dusk,
+    NightVeil,
+    UmberVeil,
+}
+
+impl AppearanceMode {
+    pub const fn is_dark(self) -> bool {
+        matches!(
+            self,
+            Self::Obsidian
+                | Self::WincNight
+                | Self::WincSlate
+                | Self::Ink
+                | Self::Ember
+                | Self::Midnight
+                | Self::Dusk
+                | Self::NightVeil
+                | Self::UmberVeil
+        )
+    }
+
+    pub const fn all() -> &'static [Self] {
+        &[
+            Self::WincDay,
+            Self::WincPaper,
+            Self::Sky,
+            Self::PlainPaper,
+            Self::Vermilion,
+            Self::Mist,
+            Self::SnowVeil,
+            Self::LinenVeil,
+            Self::Paper,
+            Self::WincNight,
+            Self::WincSlate,
+            Self::Obsidian,
+            Self::Ink,
+            Self::Ember,
+            Self::Midnight,
+            Self::Dusk,
+            Self::NightVeil,
+            Self::UmberVeil,
+        ]
+    }
 }
 
 /// Paper 外观下的终端表面色调（墨黑高对比 vs 纸白同色系）。
@@ -197,7 +263,15 @@ pub struct UserPreferences {
     pub close_to_tray: bool,
     #[serde(default)]
     pub window: WindowGeometry,
-    pub appearance: AppearanceMode,
+    #[serde(default)]
+    pub appearance_setting: AppearanceSetting,
+    #[serde(default = "default_light_theme")]
+    pub light_theme: AppearanceMode,
+    #[serde(default = "default_dark_theme")]
+    pub dark_theme: AppearanceMode,
+    /// Read only to migrate pre-split settings; never written back to disk.
+    #[serde(default, rename = "appearance", skip_serializing)]
+    legacy_appearance: Option<AppearanceMode>,
     pub terminal_tone: TerminalTone,
     pub compact: bool,
     pub terminal_font_size: u32,
@@ -206,6 +280,41 @@ pub struct UserPreferences {
     pub sidebar_open: bool,
     pub sftp_open: bool,
     pub bottom_terminal_height: f32,
+    #[serde(default = "default_host_sidebar_width")]
+    pub host_sidebar_width: f32,
+    #[serde(default = "default_classic_sftp_width")]
+    pub classic_sftp_width: f32,
+    #[serde(default = "default_ide_explorer_width")]
+    pub ide_explorer_width: f32,
+    #[serde(default = "default_terminal_split_width")]
+    pub terminal_split_width: f32,
+    #[serde(default)]
+    pub auto_check_updates: bool,
+}
+
+impl UserPreferences {
+    /// Preserve the old single-theme preference when loading settings saved before
+    /// the light/dark palettes and appearance mode became independent.
+    pub fn migrate_legacy_appearance(&mut self) {
+        let Some(theme) = self.legacy_appearance.take() else {
+            return;
+        };
+        if theme.is_dark() {
+            self.appearance_setting = AppearanceSetting::Dark;
+            self.dark_theme = theme;
+        } else {
+            self.appearance_setting = AppearanceSetting::Light;
+            self.light_theme = theme;
+        }
+    }
+
+    pub const fn theme_for(&self, dark: bool) -> AppearanceMode {
+        if dark {
+            self.dark_theme
+        } else {
+            self.light_theme
+        }
+    }
 }
 
 impl Default for UserPreferences {
@@ -213,7 +322,10 @@ impl Default for UserPreferences {
         Self {
             close_to_tray: false,
             window: WindowGeometry::default(),
-            appearance: AppearanceMode::Paper,
+            appearance_setting: AppearanceSetting::System,
+            light_theme: default_light_theme(),
+            dark_theme: default_dark_theme(),
+            legacy_appearance: None,
             terminal_tone: TerminalTone::Ink,
             compact: true,
             terminal_font_size: 13,
@@ -222,8 +334,37 @@ impl Default for UserPreferences {
             sidebar_open: true,
             sftp_open: false,
             bottom_terminal_height: 190.0,
+            host_sidebar_width: default_host_sidebar_width(),
+            classic_sftp_width: default_classic_sftp_width(),
+            ide_explorer_width: default_ide_explorer_width(),
+            terminal_split_width: default_terminal_split_width(),
+            auto_check_updates: false,
         }
     }
+}
+
+const fn default_light_theme() -> AppearanceMode {
+    AppearanceMode::Paper
+}
+
+const fn default_dark_theme() -> AppearanceMode {
+    AppearanceMode::Obsidian
+}
+
+const fn default_host_sidebar_width() -> f32 {
+    192.0
+}
+
+const fn default_classic_sftp_width() -> f32 {
+    228.0
+}
+
+const fn default_ide_explorer_width() -> f32 {
+    220.0
+}
+
+const fn default_terminal_split_width() -> f32 {
+    360.0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -590,4 +731,101 @@ pub fn demo_host_files(host_id: &str) -> Vec<RemoteFile> {
             children: vec![],
         },
     ]
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::AppearanceMode;
+
+    #[test]
+    fn legacy_theme_ids_stay_stable_and_the_catalog_is_groupable() {
+        assert_eq!(
+            serde_json::from_str::<AppearanceMode>("\"paper\"").unwrap(),
+            AppearanceMode::Paper
+        );
+        assert_eq!(
+            serde_json::from_str::<AppearanceMode>("\"obsidian\"").unwrap(),
+            AppearanceMode::Obsidian
+        );
+        assert_eq!(
+            serde_json::to_string(&AppearanceMode::Paper).unwrap(),
+            "\"paper\""
+        );
+        assert_eq!(
+            serde_json::to_string(&AppearanceMode::Obsidian).unwrap(),
+            "\"obsidian\""
+        );
+        assert_eq!(
+            AppearanceMode::all()
+                .iter()
+                .filter(|theme| !theme.is_dark())
+                .count(),
+            9
+        );
+        assert_eq!(
+            AppearanceMode::all()
+                .iter()
+                .filter(|theme| theme.is_dark())
+                .count(),
+            9
+        );
+    }
+}
+
+#[cfg(test)]
+mod layout_preference_tests {
+    use super::{AppearanceMode, AppearanceSetting, UserPreferences};
+
+    #[test]
+    fn split_appearance_preferences_keep_system_mode_and_independent_palettes() {
+        let mut preferences = UserPreferences::default();
+        preferences.light_theme = AppearanceMode::Sky;
+        preferences.dark_theme = AppearanceMode::Ember;
+        let json = serde_json::to_string(&preferences).unwrap();
+        let decoded: UserPreferences = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.appearance_setting, AppearanceSetting::System);
+        assert_eq!(decoded.light_theme, AppearanceMode::Sky);
+        assert_eq!(decoded.dark_theme, AppearanceMode::Ember);
+        assert_eq!(decoded.theme_for(false), AppearanceMode::Sky);
+        assert_eq!(decoded.theme_for(true), AppearanceMode::Ember);
+    }
+
+    #[test]
+    fn legacy_single_theme_migrates_to_its_matching_fixed_scheme() {
+        let mut value = serde_json::to_value(UserPreferences::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("appearance_setting");
+        object.remove("light_theme");
+        object.remove("dark_theme");
+        object.insert("appearance".into(), serde_json::json!("ember"));
+        let mut preferences: UserPreferences = serde_json::from_value(value).unwrap();
+        preferences.migrate_legacy_appearance();
+        assert_eq!(preferences.appearance_setting, AppearanceSetting::Dark);
+        assert_eq!(preferences.dark_theme, AppearanceMode::Ember);
+        assert_eq!(preferences.light_theme, AppearanceMode::Paper);
+        let saved = serde_json::to_value(preferences).unwrap();
+        assert!(saved.get("appearance").is_none());
+    }
+
+    #[test]
+    fn missing_layout_widths_keep_legacy_preferences_loadable() {
+        let mut value = serde_json::to_value(UserPreferences::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        for field in [
+            "host_sidebar_width",
+            "classic_sftp_width",
+            "ide_explorer_width",
+            "terminal_split_width",
+            "auto_check_updates",
+        ] {
+            object.remove(field);
+        }
+
+        let preferences: UserPreferences = serde_json::from_value(value).unwrap();
+        assert_eq!(preferences.host_sidebar_width, 192.0);
+        assert_eq!(preferences.classic_sftp_width, 228.0);
+        assert_eq!(preferences.ide_explorer_width, 220.0);
+        assert_eq!(preferences.terminal_split_width, 360.0);
+        assert!(!preferences.auto_check_updates);
+    }
 }

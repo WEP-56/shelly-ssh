@@ -1,7 +1,7 @@
 //! Shelly 主题系统：1:1 复刻 `fronted-example/src/theme/cpuiTheme.ts` 的无分割线暖纸（Paper）与曜石黑（Obsidian）色板。
 
 use cpui::{Appearance, Color, Theme};
-use shelly_domain::{AppearanceMode, TerminalTone};
+use shelly_domain::{AppearanceMode, AppearanceSetting, TerminalTone};
 use shelly_editor::TokenKind;
 
 /// 终端区域专属色板（支持在 Paper 浅色界面下嵌套高对比 Sumi Ink 墨黑终端或同色系纸白终端）。
@@ -123,15 +123,98 @@ pub fn obsidian_theme(compact: bool) -> Theme {
     if compact { base.compact() } else { base }
 }
 
-pub fn to_cpui_appearance(mode: AppearanceMode) -> Appearance {
-    match mode {
-        AppearanceMode::Paper => Appearance::Light,
-        AppearanceMode::Obsidian => Appearance::Dark,
+/// Build the CPUI palette for any built-in theme while preserving Paper/Obsidian IDs.
+pub fn appearance_theme(mode: AppearanceMode, compact: bool) -> Theme {
+    let dark = mode.is_dark();
+    let mut theme = if dark {
+        obsidian_theme(false)
+    } else {
+        paper_theme(false)
+    };
+    let (background, foreground, surface, muted, muted_foreground, accent, secondary) = match mode {
+        AppearanceMode::Paper => return if compact { theme.compact() } else { theme },
+        AppearanceMode::Obsidian => return if compact { theme.compact() } else { theme },
+        AppearanceMode::WincDay => (
+            0xF4F5F7, 0x20242B, 0xFFFFFF, 0xE8EBEF, 0x68717E, 0x315A9B, 0xE1E6ED,
+        ),
+        AppearanceMode::WincPaper => (
+            0xF3F0E8, 0x292720, 0xFCFAF5, 0xE8E3D8, 0x756F63, 0x755A30, 0xE4DED1,
+        ),
+        AppearanceMode::Sky => (
+            0xF4F7FC, 0x1D2634, 0xFFFFFF, 0xE8EEF7, 0x65738A, 0x2862B8, 0xDFE8F5,
+        ),
+        AppearanceMode::PlainPaper => (
+            0xF5F5F4, 0x222321, 0xFFFFFF, 0xE9E9E6, 0x6D706A, 0x343A38, 0xE2E4E0,
+        ),
+        AppearanceMode::Vermilion => (
+            0xF7F3ED, 0x2D2822, 0xFFFCF8, 0xECE4D9, 0x776B5E, 0xA44728, 0xE8DCCE,
+        ),
+        AppearanceMode::Mist => (
+            0xF1F4F3, 0x202A2B, 0xFCFEFD, 0xE3E9E7, 0x657371, 0x356E68, 0xDCE7E4,
+        ),
+        AppearanceMode::SnowVeil => (
+            0xEDEFF2, 0x14171C, 0xFCFCFD, 0xE3E7ED, 0x4C5462, 0x194DA8, 0xDCE4F0,
+        ),
+        AppearanceMode::LinenVeil => (
+            0xF0ECE4, 0x1C1814, 0xFDFBF7, 0xE8E0D4, 0x574E42, 0x7C4307, 0xE9DDCA,
+        ),
+        AppearanceMode::WincNight => (
+            0x17191E, 0xE8EAF0, 0x242831, 0x1D2027, 0x969EAE, 0x82AAE8, 0x303642,
+        ),
+        AppearanceMode::WincSlate => (
+            0x1B2025, 0xE4E9E8, 0x282F35, 0x21282D, 0x98A6A6, 0x83B5A8, 0x343D42,
+        ),
+        AppearanceMode::Ink => (
+            0x191918, 0xF3F1EC, 0x242422, 0x20201E, 0x8E8B82, 0x8AB4F8, 0x2B2B28,
+        ),
+        AppearanceMode::Ember => (
+            0x1D1917, 0xF3E9E3, 0x2A2320, 0x241E1B, 0xA89A92, 0xE59A68, 0x382923,
+        ),
+        AppearanceMode::Midnight => (
+            0x101725, 0xE8EDF7, 0x1A2436, 0x151F30, 0x8C9BB6, 0x8CB4FF, 0x26334A,
+        ),
+        AppearanceMode::Dusk => (
+            0x1D1924, 0xEEE8F5, 0x292333, 0x241E2D, 0xA89BB5, 0xC3A0E8, 0x372D41,
+        ),
+        AppearanceMode::NightVeil => (
+            0x0A0B0D, 0xF4F5F8, 0x101114, 0x15171B, 0xA8AFBC, 0x8DBBFF, 0x242A34,
+        ),
+        AppearanceMode::UmberVeil => (
+            0x0D0B09, 0xF8F5EF, 0x14110E, 0x191511, 0xB8AD9E, 0xF0B463, 0x30271E,
+        ),
+    };
+    theme.background = Color::hex(background);
+    theme.foreground = Color::hex(foreground);
+    theme.surface = Color::hex(surface);
+    theme.muted = Color::hex(muted);
+    theme.border = Color::hex(muted);
+    theme.border_strong = Color::hex(muted_foreground);
+    theme.muted_foreground = Color::hex(muted_foreground);
+    theme.accent = Color::hex(accent);
+    theme.accent_hover = Color::hex(accent);
+    theme.accent_active = Color::hex(accent);
+    theme.accent_foreground = if dark {
+        Color::hex(0x111318)
+    } else {
+        Color::hex(0xFFFFFF)
+    };
+    theme.secondary = Color::hex(secondary);
+    theme.secondary_foreground = Color::hex(foreground);
+    theme.selection = Color::hex(accent).alpha(if dark { 0.24 } else { 0.16 });
+    if compact { theme.compact() } else { theme }
+}
+
+pub fn to_cpui_appearance(setting: AppearanceSetting) -> Appearance {
+    match setting {
+        AppearanceSetting::System => Appearance::System,
+        AppearanceSetting::Light => Appearance::Light,
+        AppearanceSetting::Dark => Appearance::Dark,
     }
 }
 
 pub fn terminal_palette(appearance: AppearanceMode, tone: TerminalTone) -> TerminalPalette {
-    let is_dark_ui = appearance == AppearanceMode::Obsidian;
+    let is_dark_ui = appearance.is_dark();
+    let accent = appearance_theme(appearance, false).accent;
     let term_dark = is_dark_ui || tone == TerminalTone::Ink;
     if term_dark {
         TerminalPalette {
@@ -152,7 +235,7 @@ pub fn terminal_palette(appearance: AppearanceMode, tone: TerminalTone) -> Termi
             prompt: Color::hex(0xFFFFFF),
             error: Color::hex(0xE87C7C),
             success: Color::hex(0x4EA874),
-            selection: Color::hex(0xF2EFE8).alpha(0.18),
+            selection: accent.alpha(0.28),
         }
     } else {
         TerminalPalette {
@@ -165,7 +248,7 @@ pub fn terminal_palette(appearance: AppearanceMode, tone: TerminalTone) -> Termi
             prompt: Color::hex(0x161615),
             error: Color::hex(0xC83737),
             success: Color::hex(0x2E7D55),
-            selection: Color::hex(0x161615).alpha(0.12),
+            selection: accent.alpha(0.18),
         }
     }
 }

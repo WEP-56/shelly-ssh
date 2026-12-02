@@ -301,27 +301,33 @@ pub fn render_titlebar(
                             .text_sm()
                             .font_semibold()
                             .muted();
-                        for item in props.snippets {
-                            ui.key(&item.id, |ui| {
-                                let label = translate_snippet(&item.id, &item.label);
-                                let (_, row_resp) = ui
-                                    .column()
-                                    .w_fill()
-                                    .px(8)
-                                    .py(5)
-                                    .gap(1)
-                                    .rounded_sm()
-                                    .hover(|s| s.bg(theme.muted))
-                                    .children_with_response(|ui| {
-                                        ui.text(label).font_medium();
-                                        ui.text(&item.command).text_sm().mono().muted().truncate();
-                                    });
-                                if row_resp.clicked() {
-                                    actions.run_snippet = Some(item.command.clone());
-                                    ui.close_popover();
-                                }
-                            });
-                        }
+                        ui.scroll().h(220).w_fill().gap(2).children(|ui| {
+                            for item in props.snippets {
+                                ui.key(&item.id, |ui| {
+                                    let label = translate_snippet(&item.id, &item.label);
+                                    let (_, row_resp) = ui
+                                        .column()
+                                        .w_fill()
+                                        .px(8)
+                                        .py(5)
+                                        .gap(1)
+                                        .rounded_sm()
+                                        .hover(|s| s.bg(theme.muted))
+                                        .children_with_response(|ui| {
+                                            ui.text(label).font_medium();
+                                            ui.text(&item.command)
+                                                .text_sm()
+                                                .mono()
+                                                .muted()
+                                                .truncate();
+                                        });
+                                    if row_resp.clicked() {
+                                        actions.run_snippet = Some(item.command.clone());
+                                        ui.close_popover();
+                                    }
+                                });
+                            }
+                        });
                     });
 
                 // 偏好设置按钮

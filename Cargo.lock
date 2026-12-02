@@ -3648,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "shelly"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cpui",
@@ -3659,7 +3659,7 @@ dependencies = [
 
 [[package]]
 name = "shelly-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cpui",
@@ -3669,6 +3669,8 @@ dependencies = [
  "rand",
  "russh",
  "russh-sftp",
+ "semver",
+ "serde_json",
  "shelly-domain",
  "shelly-editor",
  "shelly-mcp",
@@ -3686,7 +3688,7 @@ dependencies = [
 
 [[package]]
 name = "shelly-domain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3695,7 +3697,7 @@ dependencies = [
 
 [[package]]
 name = "shelly-editor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -3711,7 +3713,7 @@ dependencies = [
 
 [[package]]
 name = "shelly-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "rand",
@@ -3728,7 +3730,7 @@ dependencies = [
 
 [[package]]
 name = "shelly-ssh"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -3754,7 +3756,7 @@ dependencies = [
 
 [[package]]
 name = "shelly-terminal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alacritty_terminal",
  "shelly-domain",
@@ -3762,7 +3764,7 @@ dependencies = [
 
 [[package]]
 name = "shelly-vault"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2 0.5.3",
@@ -3782,7 +3784,7 @@ dependencies = [
 
 [[package]]
 name = "shelly-win32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpui-render",
  "sha2 0.10.9",

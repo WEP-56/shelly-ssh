@@ -30,12 +30,31 @@ pub fn translate_group(group: &str) -> String {
 
 /// 翻译预设命令片段名，自定义片段名原样返回。
 pub fn translate_snippet(id: &str, fallback: &str) -> String {
-    match id {
-        "s-1" => t!("snippet-s-1").to_string(),
-        "s-2" => t!("snippet-s-2").to_string(),
-        "s-3" => t!("snippet-s-3").to_string(),
-        "s-4" => t!("snippet-s-4").to_string(),
-        "s-5" => t!("snippet-s-5").to_string(),
-        _ => fallback.to_string(),
+    let (default_label, translated) = match id {
+        "s-1" => ("Disk usage", t!("snippet-s-1")),
+        "s-2" => ("Containers", t!("snippet-s-2")),
+        "s-3" => ("Load & uptime", t!("snippet-s-3")),
+        "s-4" => ("Nginx errors", t!("snippet-s-4")),
+        "s-5" => ("Listening ports", t!("snippet-s-5")),
+        _ => return fallback.to_string(),
+    };
+    if fallback == default_label {
+        translated.to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
+#[cfg(test)]
+mod snippet_translation_tests {
+    use super::translate_snippet;
+
+    #[test]
+    fn custom_labels_override_builtin_translations() {
+        assert_eq!(translate_snippet("custom-1", "My shortcut"), "My shortcut");
+        assert_eq!(
+            translate_snippet("s-1", "My disk command"),
+            "My disk command"
+        );
     }
 }

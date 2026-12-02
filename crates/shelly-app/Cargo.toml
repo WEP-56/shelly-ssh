@@ -24,6 +24,8 @@ tokio.workspace = true
 tokio-util.workspace = true
 zeroize.workspace = true
 uuid.workspace = true
+semver = "1"
+serde_json.workspace = true
 
 [dev-dependencies]
 png.workspace = true

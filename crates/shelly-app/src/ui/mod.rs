@@ -17,6 +17,7 @@ pub fn modal_open(ui: &cpui::Ui<'_>) -> bool {
         modals::DIALOG_HOST_EDITOR,
         modals::DIALOG_PREFERENCES,
         modals::DIALOG_REMOVE_HOST,
+        modals::DIALOG_REMOVE_SNIPPET,
         "files-discard",
         "files-operation",
         "files-quit",

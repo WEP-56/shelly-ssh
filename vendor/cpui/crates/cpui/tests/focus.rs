@@ -106,6 +106,56 @@ fn tabbing_into_an_input_selects_its_text() {
     assert_eq!(d.app.name, "新");
 }
 
+#[derive(Default)]
+struct TabCanvas {
+    button_focused: bool,
+    canvas_focused: bool,
+    tab_received: bool,
+}
+
+impl App for TabCanvas {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        ui.container(Style::column().p(20).gap(10).w(300)).children(|ui| {
+            let button = ui.button("Button").response();
+            self.button_focused = button.focused();
+
+            let canvas = ui.canvas(100, 100).keys(&[Key::Tab]).paint(|_| {});
+            self.canvas_focused = canvas.focused();
+            self.tab_received |= ui.key_pressed_on(&canvas, Key::Tab);
+        });
+    }
+}
+
+#[test]
+fn a_focused_canvas_can_claim_tab_without_breaking_other_tab_navigation() {
+    let mut app = TabCanvas::default();
+    let mut target = Offscreen::new(400.0, 400.0, 1.0).unwrap();
+    let mut ctx = Context::new(Theme::light());
+    let press_tab = |ctx: &mut Context, app: &mut TabCanvas, target: &mut Offscreen| {
+        ctx.input.keys.push(Key::Tab);
+        ctx.frame(target, app);
+        ctx.frame(target, app);
+    };
+
+    ctx.frame(&mut target, &mut app);
+    press_tab(&mut ctx, &mut app, &mut target);
+    assert!(
+        app.button_focused,
+        "Tab should still focus ordinary controls"
+    );
+
+    press_tab(&mut ctx, &mut app, &mut target);
+    assert!(app.canvas_focused, "the next Tab should focus the canvas");
+
+    press_tab(&mut ctx, &mut app, &mut target);
+    assert!(app.tab_received, "the focused canvas should receive Tab");
+    assert!(app.canvas_focused, "the canvas should retain focus");
+    assert!(
+        !app.button_focused,
+        "Tab must not cycle away from the canvas"
+    );
+}
+
 #[test]
 fn arrows_adjust_the_focused_slider_tabs_and_select() {
     let mut d = Driver::new(Form::default());
