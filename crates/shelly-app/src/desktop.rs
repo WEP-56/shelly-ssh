@@ -79,7 +79,18 @@ impl ShellyApp {
     }
 
     pub(crate) fn poll_mcp(&mut self, ui: &mut Ui<'_>) {
-        if self.mcp_mode && self.mcp.is_none() {
+        if self.pending_mcp.is_some() {
+            // CPUI creates the native window hidden, presents its first frame,
+            // then calls set_visible(true). Do not dispatch a tool before that.
+            let Some(window) = &self.native_window else {
+                return;
+            };
+            if window.is_visible() != Some(true) {
+                ui.request_repaint();
+                return;
+            }
+        }
+        if let Some(pending) = self.pending_mcp.take() {
             let events = self.backend_events.as_ref().unwrap().clone();
             let interaction = shelly_ssh::interaction::Interaction::new(move |prompt| {
                 events.send("", 0, backend::Event::Prompt(prompt))
@@ -93,7 +104,7 @@ impl ShellyApp {
                 .name("shelly-mcp-stdio".into())
                 .spawn(move || {
                     if let Err(error) =
-                        shelly_mcp::serve(worker, std::io::stdin().lock(), std::io::stdout().lock())
+                        pending.serve(worker, std::io::stdin().lock(), std::io::stdout().lock())
                     {
                         eprintln!("Shelly MCP: {error}");
                     }

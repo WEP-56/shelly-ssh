@@ -3,7 +3,7 @@
 mod protocol;
 #[cfg(test)]
 mod tests;
-pub use protocol::serve;
+pub use protocol::{PendingSupervisor, serve, wait_for_supervisor};
 
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
@@ -232,8 +232,10 @@ impl Server {
         self.notify();
     }
     pub fn list_connections(&self) -> Value {
-        let registry = self.registry.lock().unwrap();
-        let connections: Vec<Value> = self.vault.load().hosts.iter().map(|host| {
+        Self::describe_profiles(&self.vault.load().hosts, &self.registry.lock().unwrap())
+    }
+    fn describe_profiles(hosts: &[HostProfile], registry: &Registry) -> Value {
+        let connections: Vec<Value> = hosts.iter().map(|host| {
             let status = match registry.connections.get(&host.id) {
                 Some(c) if c.session.as_ref().is_some_and(|s| !s.handle.is_closed()) => "connected",
                 Some(c) if c.view.state == ConnectionState::Connecting => "connecting",

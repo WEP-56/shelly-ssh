@@ -77,6 +77,24 @@ pub fn run_with_options(launch: LaunchOptions) -> anyhow::Result<()> {
         .data_dir
         .clone()
         .unwrap_or_else(VaultStore::default_data_dir);
+    // Idle MCP clients should not take the profile lock, start a window,
+    // install tray hooks or start any of the desktop background services.
+    let pending = if launch.mcp && !launch.headless {
+        let request = shelly_mcp::wait_for_supervisor(
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+            || {
+                let _lock = desktop::lock_profile(&data_dir)?;
+                Ok(VaultStore::open(&data_dir)?.load().hosts)
+            },
+        )?;
+        let Some(request) = request else {
+            return Ok(());
+        };
+        Some(request)
+    } else {
+        None
+    };
     let _profile_lock = desktop::lock_profile(&data_dir)?;
     let vault = VaultStore::open(&data_dir)?;
     if launch.mcp && launch.headless {
@@ -115,9 +133,9 @@ pub fn run_with_options(launch: LaunchOptions) -> anyhow::Result<()> {
 
     let shutdown_vault = vault.clone();
     let mut app = ShellyApp::from_snapshot(vault, snapshot, icon, false);
-    // MCP is normally supervised from the tray; --headless remains available for
-    // deployments that require a windowless stdio process.
-    app.start_background = launch.background || launch.mcp;
+    // A deferred supervisor opens in the foreground even with --background.
+    app.start_background = launch.background && !launch.mcp;
+    app.pending_mcp = pending;
     app.mcp_mode = launch.mcp;
     let result = cpui::run(options, app).map_err(|error| anyhow::anyhow!("{error}"));
     // The UI is closed now. Network tasks may still own Vault clones, so waiting
@@ -172,6 +190,7 @@ pub struct ShellyApp {
     startup_enabled: bool,
     startup_busy: bool,
     mcp_mode: bool,
+    pending_mcp: Option<shelly_mcp::PendingSupervisor>,
     mcp: Option<shelly_mcp::Server>,
     geometry_changed: Option<std::time::Instant>,
 
@@ -579,6 +598,7 @@ impl ShellyApp {
             startup_enabled: false,
             startup_busy: false,
             mcp_mode: false,
+            pending_mcp: None,
             mcp: None,
             geometry_changed: None,
             host_filter: String::new(),

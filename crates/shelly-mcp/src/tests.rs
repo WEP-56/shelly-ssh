@@ -245,3 +245,85 @@ async fn real_ssh_jobs_output_exit_failure_cancellation_and_reconnect() {
     );
     task.abort();
 }
+
+const HANDSHAKE: &str = concat!(
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{}}}\n",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+);
+
+fn parse_output(output: &[u8]) -> Vec<Value> {
+    serde_json::Deserializer::from_slice(output)
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn idle_discovery_handles_errors_and_releases_without_a_supervisor() {
+    let input = format!(
+        "{HANDSHAKE}{}\n{}\n{}\n{}\n",
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"connect","arguments":{"connection_id":null}}}),
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_connections"}}),
+        json!({"jsonrpc":"2.0","id":5,"method":"ping"})
+    );
+    let mut output = Vec::new();
+    let mut reads = 0;
+    let pending = wait_for_supervisor(Cursor::new(input), &mut output, || {
+        reads += 1;
+        let mut host = HostProfile {
+            alias: "fixture".into(),
+            ..Default::default()
+        };
+        host.credentials.password = Some("secret-reference".into());
+        Ok(vec![host])
+    })
+    .unwrap();
+    assert!(pending.is_none());
+    assert_eq!(reads, 1);
+    let responses = parse_output(&output);
+    assert_eq!(responses.len(), 5);
+    assert_eq!(responses[1]["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(responses[2]["error"]["code"], -32602);
+    assert_eq!(
+        responses[3]["result"]["structuredContent"]["connections"][0]["name"],
+        "fixture"
+    );
+    assert!(!responses[3].to_string().contains("secret-reference"));
+    assert_eq!(responses[4]["result"], json!({}));
+}
+
+#[test]
+fn supervisor_handoff_preserves_the_parked_request_and_buffered_frames_exactly_once() {
+    for params in [
+        json!({"name":"connect","arguments":{"connection_id":"unknown"}}),
+        json!({"name":"execute_command","arguments":{"connection_id":"unknown","command":"fixture"}}),
+        json!({"name":"get_job_status","arguments":{"job_id":"unknown"}}),
+        json!({"name":"disconnect","arguments":{"connection_id":"unknown"}}),
+    ] {
+        let input = format!(
+            "{HANDSHAKE}{}\n{}\n",
+            json!({"jsonrpc":"2.0","id":"first","method":"tools/call","params":params}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/list"})
+        );
+        let mut input = std::io::BufReader::new(Cursor::new(input));
+        let mut output = Vec::new();
+        let pending = wait_for_supervisor(&mut input, &mut output, || {
+            panic!("requested profiles before supervisor")
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(parse_output(&output).len(), 1);
+        let server = server();
+        pending
+            .serve(server.clone(), &mut input, &mut output)
+            .unwrap();
+        let responses = parse_output(&output);
+        assert_eq!(responses.len(), 3);
+        assert_eq!(responses[1]["id"], "first");
+        assert_eq!(responses[1]["result"]["isError"], true);
+        assert_eq!(responses[2]["id"], 3);
+        assert!(responses[2]["result"]["tools"].is_array());
+        assert!(server.is_stopped());
+    }
+}

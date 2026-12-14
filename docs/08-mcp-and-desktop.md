@@ -17,7 +17,11 @@
 }
 ```
 
-`--mcp` 启动同一进程内的 stdio 服务和 Supervisor 窗口，JSON-RPC 每行一条，stdout 仅用于协议、stderr 用于诊断，不监听网络端口。每个 MCP 客户端启动独立进程；它不连接已经运行的普通 GUI。**同一配置目录一次只允许一个进程**，先退出该配置的普通 Shelly，再启动 MCP 客户端；需要并行使用时为客户端添加 `--data-dir C:\path\to\separate-profile` 并在该窗口配置主机。
+`--mcp` 启动本地 stdio 服务，JSON-RPC 每行一条，stdout 仅用于协议、stderr 用于诊断，不监听网络端口。每个 MCP 客户端启动独立进程；它不连接已经运行的普通 GUI。
+
+- 空闲、握手、心跳和工具发现不启动桌面界面，不创建窗口或托盘，也不占用配置目录。关闭输入后进程退出。
+- `list_connections` 只在列出档案期间独占访问配置目录，不打开窗口。**同一配置目录一次只允许一个进程访问**，若被占用请先退出相应进程；需要并行使用时为客户端添加 `--data-dir C:\path\to\separate-profile` 并在相应配置中添加主机。
+- 首次调用其余工具时，先打开同一进程内的 Supervisor 窗口并保留原有桌面和托盘交互，再处理请求。如果窗口无法显示，不会退回无窗口执行。组合使用 `--background` 也不会隐藏首次监督窗口。
 
 先 `list_connections` 取得档案 ID，再 `connect`，轮询 `get_job_status` 至 completed，随后 `execute_command` 并轮询输出。`job_id` 是应用层轮询机制，不声明 MCP Tasks 能力。支持协议版本 2025-11-25、2025-06-18、2025-03-26、2024-11-05，客户端需完成 initialize / notifications/initialized。
 

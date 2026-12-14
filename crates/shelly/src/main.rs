@@ -17,7 +17,7 @@ fn main() -> anyhow::Result<()> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "Shelly {}\n  --mcp          Start local stdio MCP with supervisor window\n  --headless     With --mcp: no window; requires saved credentials and trusted host keys\n  --background   Start in the Windows tray\n  --data-dir DIR Use a separate configuration directory",
+                    "Shelly {}\n  --mcp          Start local stdio MCP; show supervisor on first non-discovery tool use\n  --headless     With --mcp: no window; requires saved credentials and trusted host keys\n  --background   Start in the Windows tray\n  --data-dir DIR Use a separate configuration directory",
                     env!("CARGO_PKG_VERSION")
                 );
                 return Ok(());

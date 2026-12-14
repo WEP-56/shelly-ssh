@@ -1,4 +1,4 @@
-use crate::Server;
+use crate::{HostProfile, Registry, Server};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
 
@@ -51,9 +51,14 @@ pub fn tools() -> Value {
 struct Protocol {
     initialized: bool,
     ready: bool,
+    pending: Option<Value>,
 }
 impl Protocol {
-    fn dispatch(&mut self, server: &Server, request: Value) -> Option<Value> {
+    fn dispatch(
+        &mut self,
+        request: Value,
+        invoke: impl FnOnce(&str, &Value) -> Option<anyhow::Result<Value>>,
+    ) -> Option<Value> {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
             || !request.is_object()
@@ -127,16 +132,11 @@ impl Protocol {
                 {
                     return Some(error(id, -32602, "Invalid tool arguments"));
                 }
-                let call = match name {
-                    "list_connections" => Ok(server.list_connections()),
-                    "connect" => server.connect(args["connection_id"].as_str().unwrap()),
-                    "execute_command" => server.execute(
-                        args["connection_id"].as_str().unwrap(),
-                        args["command"].as_str().unwrap(),
-                    ),
-                    "get_job_status" => server.job_status(args["job_id"].as_str().unwrap()),
-                    "disconnect" => server.disconnect(args["connection_id"].as_str().unwrap()),
-                    _ => unreachable!(),
+                let Some(call) = invoke(name, args) else {
+                    // Validation is complete, but no side effect has run. Transfer
+                    // this one request to the UI worker before reading more input.
+                    self.pending = Some(request);
+                    return None;
                 };
                 Some(result(
                     id,
@@ -155,40 +155,104 @@ impl Protocol {
     }
 }
 
+/// Validated but not yet executed. Consuming this token preserves initialization,
+/// request IDs and ordering across the hand-off to the visible supervisor.
+pub struct PendingSupervisor(Protocol);
+
+/// Serve only discovery while idle. Never instantiate an SSH-capable server here.
+/// Callers must continue with the same buffered input (e.g. Rust's shared stdin).
+pub fn wait_for_supervisor(
+    input: impl BufRead,
+    output: impl Write,
+    mut profiles: impl FnMut() -> anyhow::Result<Vec<HostProfile>>,
+) -> io::Result<Option<PendingSupervisor>> {
+    let mut protocol = Protocol::default();
+    protocol.pump(input, output, |name, _| match name {
+        "list_connections" => {
+            Some(profiles().map(|hosts| Server::describe_profiles(&hosts, &Registry::default())))
+        }
+        _ => None,
+    })?;
+    Ok(protocol
+        .pending
+        .is_some()
+        .then_some(PendingSupervisor(protocol)))
+}
+
 /// Blocking stdio reader runs on its own OS thread; SSH jobs use the shared runtime.
 /// Every exit path cancels jobs, including malformed/oversized input and broken pipes.
-pub fn serve(server: Server, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-    struct Shutdown(Server);
-    impl Drop for Shutdown {
-        fn drop(&mut self) {
-            self.0.shutdown();
-        }
+pub fn serve(server: Server, input: impl BufRead, output: impl Write) -> io::Result<()> {
+    Protocol::default().serve(server, input, output)
+}
+
+impl PendingSupervisor {
+    pub fn serve(self, server: Server, input: impl BufRead, output: impl Write) -> io::Result<()> {
+        self.0.serve(server, input, output)
     }
-    let _shutdown = Shutdown(server.clone());
-    let mut protocol = Protocol::default();
-    loop {
-        let mut line = Vec::new();
-        let count = input
-            .by_ref()
-            .take(MAX_MESSAGE + 1)
-            .read_until(b'\n', &mut line)?;
-        if count == 0 {
-            return Ok(());
+}
+
+impl Protocol {
+    fn serve(mut self, server: Server, input: impl BufRead, output: impl Write) -> io::Result<()> {
+        struct Shutdown(Server);
+        impl Drop for Shutdown {
+            fn drop(&mut self) {
+                self.0.shutdown();
+            }
         }
-        if count as u64 > MAX_MESSAGE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "MCP message exceeds 1 MiB",
-            ));
-        }
-        let response = match serde_json::from_slice(&line) {
-            Ok(request) => protocol.dispatch(&server, request),
-            Err(_) => Some(error(Value::Null, -32700, "Parse error")),
-        };
-        if let Some(response) = response {
-            serde_json::to_writer(&mut output, &response)?;
-            output.write_all(b"\n")?;
-            output.flush()?;
+        let _shutdown = Shutdown(server.clone());
+        self.pump(input, output, |name, args| {
+            Some(match name {
+                "list_connections" => Ok(server.list_connections()),
+                "connect" => server.connect(args["connection_id"].as_str().unwrap()),
+                "execute_command" => server.execute(
+                    args["connection_id"].as_str().unwrap(),
+                    args["command"].as_str().unwrap(),
+                ),
+                "get_job_status" => server.job_status(args["job_id"].as_str().unwrap()),
+                "disconnect" => server.disconnect(args["connection_id"].as_str().unwrap()),
+                _ => unreachable!(),
+            })
+        })
+    }
+
+    fn pump(
+        &mut self,
+        mut input: impl BufRead,
+        mut output: impl Write,
+        mut invoke: impl FnMut(&str, &Value) -> Option<anyhow::Result<Value>>,
+    ) -> io::Result<()> {
+        loop {
+            let request = if let Some(request) = self.pending.take() {
+                Ok(request)
+            } else {
+                let mut line = Vec::new();
+                let count = input
+                    .by_ref()
+                    .take(MAX_MESSAGE + 1)
+                    .read_until(b'\n', &mut line)?;
+                if count == 0 {
+                    return Ok(());
+                }
+                if count as u64 > MAX_MESSAGE {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "MCP message exceeds 1 MiB",
+                    ));
+                }
+                serde_json::from_slice(&line)
+            };
+            let response = match request {
+                Ok(request) => self.dispatch(request, &mut invoke),
+                Err(_) => Some(error(Value::Null, -32700, "Parse error")),
+            };
+            if self.pending.is_some() {
+                return Ok(());
+            }
+            if let Some(response) = response {
+                serde_json::to_writer(&mut output, &response)?;
+                output.write_all(b"\n")?;
+                output.flush()?;
+            }
         }
     }
 }

@@ -32,7 +32,7 @@
 
 GitHub Releases 提供 Windows x64 **Setup 安装包**与 **Portable 便携包**，两个包均附对应源码和许可证。偏好设置的「通用」页可以启用登录自启和关闭到托盘；托盘菜单支持恢复窗口与明确退出。
 
-`shelly.exe --mcp` 启动本地 stdio MCP 和实时监督窗口，提供列出连接、连接、执行命令、任务状态与断开五个工具。一个配置目录同时只允许一个进程；客户端配置与行为说明见 [`docs/08-mcp-and-desktop.md`](./docs/08-mcp-and-desktop.md)。
+`shelly.exe --mcp` 启动本地 stdio MCP。握手、工具发现和列出档案不创建窗口或托盘；连接等操作前打开实时监督窗口。提供列出连接、连接、执行命令、任务状态与断开五个工具。一个配置目录同时只允许一个进程访问；客户端配置与行为说明见 [`docs/08-mcp-and-desktop.md`](./docs/08-mcp-and-desktop.md)。
 
 ## 快速编译与运行
 
