@@ -1625,6 +1625,11 @@ impl App for ShellyApp {
                 window_state::restore(&window, &self.prefs.window);
                 self.native_window = Some(window);
                 self.initialize_desktop(ui);
+                if self.pending_mcp.is_some() {
+                    // CPUI shows a newly created window after presenting this frame.
+                    // Its event-loop wake also works for initially hidden windows.
+                    waker.wake();
+                }
             }
         } else if let Some(window) = &self.native_window {
             if window_state::capture(window, &mut self.prefs.window) {
@@ -1641,9 +1646,9 @@ impl App for ShellyApp {
                 self.geometry_changed = None;
                 self.persist_state();
             }
+            self.poll_mcp(ui);
         }
 
-        self.poll_mcp(ui);
         ui.set_toast_position(ToastPosition::BottomRight);
 
         // ==================== 全局快捷键处理 ====================

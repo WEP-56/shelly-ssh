@@ -84,22 +84,27 @@ impl ShellyApp {
     }
 
     pub(crate) fn poll_mcp(&mut self, ui: &mut Ui<'_>) {
-        if self.pending_mcp.is_some() {
-            // CPUI creates the native window hidden, presents its first frame,
-            // then calls set_visible(true). Do not dispatch a tool before that.
-            let Some(window) = &self.native_window else {
-                return;
-            };
-            if window.is_minimized() == Some(true) {
-                // Restore will cause a redraw; don't dispatch or spin meanwhile.
-                return;
-            }
-            if window.is_visible() != Some(true) {
-                ui.request_repaint();
-                return;
-            }
-        }
         if let Some(pending) = self.pending_mcp.take() {
+            // A Windows launcher can override the first ShowWindow. Restore once,
+            // then fail closed instead of dispatching invisibly or repainting forever.
+            let visible = || {
+                self.native_window.as_ref().is_some_and(|window| {
+                    window.is_visible() == Some(true) && window.is_minimized() != Some(true)
+                })
+            };
+            if !visible()
+                && let Some(hook) = &self.tray
+            {
+                hook.show();
+            }
+            if !visible() || (cfg!(windows) && self.tray.is_none()) {
+                eprintln!("Shelly MCP: cannot show the supervisor; no tool was run");
+                self.mcp_mode = false;
+                if self.request_close(true) {
+                    ui.quit();
+                }
+                return;
+            }
             let events = self.backend_events.as_ref().unwrap().clone();
             let interaction = shelly_ssh::interaction::Interaction::new(move |prompt| {
                 events.send("", 0, backend::Event::Prompt(prompt))
