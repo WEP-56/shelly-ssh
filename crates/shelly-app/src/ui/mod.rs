@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod editor_area;
 mod editor_find;
+mod history;
 pub mod host_rail;
 pub mod live_terminal;
 pub mod modals;
@@ -18,6 +19,7 @@ pub fn modal_open(ui: &cpui::Ui<'_>) -> bool {
         modals::DIALOG_PREFERENCES,
         modals::DIALOG_REMOVE_HOST,
         modals::DIALOG_REMOVE_SNIPPET,
+        modals::DIALOG_CLEAR_HISTORY,
         "files-discard",
         "files-operation",
         "files-quit",

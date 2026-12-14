@@ -326,3 +326,15 @@ updates-open-release = 前往 GitHub Releases
 updates-failed = 检查失败，请检查网络连接后重试。
 updates-download-note = 更新仅从 GitHub Releases 手动下载和安装。
 updates-open-failed = 无法打开浏览器，请手动访问 GitHub Releases。
+
+history-title = 历史命令
+history-keys = ↑↓ 选择    Tab 填入    Esc 关闭
+history-enable = 在光标旁建议历史命令
+history-note = 在可信的 Bash 5.1+ 终端右键复制接入命令，检查后粘贴并回车。仅提示本次接入后的常用命令。每个终端独立，最多 128 条，不写入磁盘。关闭开关会清空建议；重连可移除临时接入。
+history-rows = 每页最多显示（1–12 条）
+history-clear-title = 清空所有终端的历史建议
+history-clear-note = 仅清除 Shelly 内存中的命令，不影响服务器的 Shell 历史。
+history-clear = 清空
+history-cleared = 已清空历史建议
+history-hook = 复制 Bash 临时接入命令
+history-copied = 已复制，请在当前可信的 Bash 中检查后粘贴并回车。

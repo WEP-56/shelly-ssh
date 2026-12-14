@@ -275,6 +275,10 @@ pub struct UserPreferences {
     pub terminal_tone: TerminalTone,
     pub compact: bool,
     pub terminal_font_size: u32,
+    #[serde(default)]
+    pub history_enabled: bool,
+    #[serde(default = "default_history_rows")]
+    pub history_rows: u8,
     pub cursor_style: CursorStyle,
     pub language: AppLanguage,
     pub sidebar_open: bool,
@@ -329,6 +333,8 @@ impl Default for UserPreferences {
             terminal_tone: TerminalTone::Ink,
             compact: true,
             terminal_font_size: 13,
+            history_enabled: false,
+            history_rows: default_history_rows(),
             cursor_style: CursorStyle::Block,
             language: AppLanguage::ZhCn,
             sidebar_open: true,
@@ -341,6 +347,10 @@ impl Default for UserPreferences {
             auto_check_updates: false,
         }
     }
+}
+
+const fn default_history_rows() -> u8 {
+    4
 }
 
 const fn default_light_theme() -> AppearanceMode {
@@ -775,6 +785,24 @@ mod appearance_tests {
 #[cfg(test)]
 mod layout_preference_tests {
     use super::{AppearanceMode, AppearanceSetting, UserPreferences};
+
+    #[test]
+    fn history_preferences_migrate_and_round_trip() {
+        let mut value = serde_json::to_value(UserPreferences::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("history_enabled");
+        object.remove("history_rows");
+        let mut prefs: UserPreferences = serde_json::from_value(value).unwrap();
+        assert!(!prefs.history_enabled);
+        assert_eq!(prefs.history_rows, 4);
+        prefs.history_enabled = true;
+        prefs.history_rows = 7;
+        assert_eq!(
+            serde_json::from_value::<UserPreferences>(serde_json::to_value(&prefs).unwrap())
+                .unwrap(),
+            prefs
+        );
+    }
 
     #[test]
     fn split_appearance_preferences_keep_system_mode_and_independent_palettes() {

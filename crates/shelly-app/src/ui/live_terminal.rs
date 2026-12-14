@@ -48,6 +48,11 @@ pub fn render(
                 Sizing::FILL,
                 CustomOptions::new().revision(rev),
             );
+            let mut picker = super::history::Picker::prepare(
+                ui,
+                live,
+                active && !modal_open && state == ConnectionState::Connected,
+            );
             let canvas = ui
                 .canvas(Sizing::FILL, Sizing::FILL)
                 .ime()
@@ -87,7 +92,9 @@ pub fn render(
                             if !ime.preedit().is_empty() {
                                 p.text(font, (x, y), ime.preedit(), palette.fg);
                             }
-                            p.ime_caret(Rect::new(x, y, cell_width, line_h));
+                            let caret = Rect::new(x, y, cell_width, line_h);
+                            p.ime_caret(caret);
+                            picker.paint(p, caret);
                         }
                     }
                 });
@@ -99,6 +106,7 @@ pub fn render(
             if canvas.hovered() {
                 ui.set_cursor(CursorIcon::Text);
             }
+            picker.pointer(ui, live, &canvas);
             let coords = ui
                 .pointer()
                 .map(|(x, y)| {
@@ -114,7 +122,7 @@ pub fn render(
                         row.min(view.size.rows as usize - 1),
                     )
                 });
-            let link = if canvas.hovered() && ui.input().command {
+            let link = if !picker.over && canvas.hovered() && ui.input().command {
                 coords
                     .and_then(|(col, row)| live.engine.url_at(row, col))
                     .filter(|url| shelly_win32::clipboard::web_url(url))
@@ -158,7 +166,7 @@ pub fn render(
                 reporting,
                 view.mode,
             );
-            if !modal_open && link.is_none() {
+            if !picker.over && !modal_open && link.is_none() {
                 if let Some((col, row)) = coords {
                     if !reporting && (canvas.pressed() || canvas.double_clicked()) {
                         let x = ui.pointer().unwrap().0;
@@ -203,6 +211,9 @@ pub fn render(
                     matches!(sc.key, KeyCode::Char('v')) && (sc.mods.ctrl || sc.mods.cmd)
                 });
                 for shortcut in shortcuts {
+                    if picker.key(ui, live, shortcut) {
+                        continue;
+                    }
                     let m = shortcut.mods;
                     if let KeyCode::Char(ch) = shortcut.key {
                         if (m.ctrl || m.cmd)
@@ -238,6 +249,20 @@ pub fn render(
                             },
                             view.mode,
                         ) {
+                            if live.history_rows > 0 {
+                                if shortcut.key == KeyCode::Named(Key::Enter)
+                                    && m == Default::default()
+                                    && !pasted
+                                {
+                                    live.engine.history_submit();
+                                } else if m.ctrl
+                                    || m.cmd
+                                    || m.alt
+                                    || matches!(shortcut.key, KeyCode::Named(Key::Enter))
+                                {
+                                    live.engine.history_cancel_line();
+                                }
+                            }
                             encoded_text |= matches!(shortcut.key, KeyCode::Char(_));
                             if !live.input(bytes) {
                                 ui.toast(t!("terminal-input-full")).danger();
@@ -251,6 +276,7 @@ pub fn render(
                 {
                     let text = ime.text().to_owned();
                     let bytes = if pasted || text.contains(['\r', '\n']) {
+                        live.engine.history_cancel_line();
                         live.engine.paste(&text)
                     } else {
                         text.into_bytes()
@@ -269,12 +295,26 @@ pub fn render(
                     {
                         if let Some(text) = shelly_win32::clipboard::text() {
                             ui.focus(&canvas);
+                            live.engine.history_cancel_line();
                             if !live.input(live.engine.paste(&text)) {
                                 ui.toast(t!("terminal-input-full")).danger();
                             }
                         } else {
                             ui.toast(t!("terminal-clipboard-empty")).danger();
                         }
+                    }
+                    if live.history_rows > 0
+                        && state == ConnectionState::Connected
+                        && ui
+                            .menu_item(t!("history-hook"))
+                            .icon(IconName::History)
+                            .clicked()
+                    {
+                        actions.copy_text = live
+                            .engine
+                            .history_hook(&uuid::Uuid::new_v4().simple().to_string());
+                        ui.toast(t!("history-copied"));
+                        ui.focus(&canvas);
                     }
                     if ui.menu_item(t!("terminal-find")).clicked() {
                         live.find_open = true;
@@ -295,6 +335,7 @@ pub fn render(
                     }
                 });
             }
+            picker.finish(ui, live);
             if live.find_open {
                 let surface = ui.theme().surface;
                 ui.row()

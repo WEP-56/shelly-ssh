@@ -326,3 +326,15 @@ updates-open-release = Open GitHub Releases
 updates-failed = Check failed. Check your connection and try again.
 updates-download-note = Updates are only downloaded and installed manually from GitHub Releases.
 updates-open-failed = Could not open a browser. Visit GitHub Releases manually.
+
+history-title = Command history
+history-keys = ↑↓ Select    Tab Fill    Esc Close
+history-enable = Suggest past commands at the cursor
+history-note = Right-click a trusted Bash 5.1+ terminal to copy the hook, then review, paste and press Enter. Only common commands submitted afterwards are eligible. Up to 128 per terminal, memory only. Turning this off clears suggestions. Reconnect to remove the temporary hook.
+history-rows = Maximum rows per page (1–12)
+history-clear-title = Clear suggestions in all terminals
+history-clear-note = Clears only Shelly’s in-memory suggestions, not your remote shell history.
+history-clear = Clear
+history-cleared = Command suggestions cleared
+history-hook = Copy temporary Bash hook
+history-copied = Copied. Review, paste and press Enter in this trusted Bash session.

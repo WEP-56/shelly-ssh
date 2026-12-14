@@ -61,7 +61,12 @@ impl EventListener for Events {
     }
 }
 
+#[path = "history.rs"]
+mod history;
+pub use history::Suggestions;
+
 struct Engine {
+    history: Option<history::History>,
     term: Term<Events>,
     parser: Processor,
     events: mpsc::Receiver<Event>,
@@ -236,6 +241,7 @@ impl SharedTerminal {
             inner: Arc::new(Mutex::new(Engine {
                 term: Term::new(config, &size, Events(tx)),
                 parser: Processor::new(),
+                history: None,
                 events,
                 size,
                 title: String::new(),
@@ -253,8 +259,20 @@ impl SharedTerminal {
     /// 返回终端查询应答（如 DSR）；调用方原样写回同一 PTY。
     pub fn feed(&self, bytes: &[u8]) -> Vec<Vec<u8>> {
         let mut engine = self.inner.lock().expect("terminal mutex");
-        let Engine { term, parser, .. } = &mut *engine;
-        parser.advance(term, bytes);
+        let Engine {
+            term,
+            parser,
+            history,
+            ..
+        } = &mut *engine;
+        if let Some(history) = history.as_mut().filter(|h| h.enabled) {
+            for part in bytes.split_inclusive(|b| *b == 7) {
+                parser.advance(term, part);
+                history.feed(term, part);
+            }
+        } else {
+            parser.advance(term, bytes);
+        }
         let mut replies = Vec::new();
         while let Ok(event) = engine.events.try_recv() {
             match event {
@@ -320,6 +338,9 @@ impl SharedTerminal {
         if engine.size == size {
             return false;
         }
+        if let Some(h) = &mut engine.history {
+            h.invalidate();
+        }
         engine.term.resize(size);
         engine.size = size;
         self.bump();
@@ -348,6 +369,7 @@ impl SharedTerminal {
     pub fn reset_shell(&self) {
         let mut engine = self.inner.lock().expect("terminal mutex");
         engine.parser = Processor::new();
+        engine.history = None;
         engine.term.reset_state();
         engine.title.clear();
         while engine.events.try_recv().is_ok() {}

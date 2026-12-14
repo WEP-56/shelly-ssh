@@ -179,7 +179,13 @@ fn categories() -> [(PrefsTab, String, IconName, String); 8] {
             PrefsTab::Terminal,
             t!("prefs-tab-terminal").to_string(),
             IconName::Terminal,
-            format!("{} {}", t!("prefs-mono-size"), t!("prefs-cursor-shape")),
+            format!(
+                "{} {} {} {} Bash",
+                t!("prefs-mono-size"),
+                t!("prefs-cursor-shape"),
+                t!("history-title"),
+                t!("history-clear")
+            ),
         ),
         (
             PrefsTab::Connections,
@@ -622,47 +628,84 @@ fn content(
                 )
             });
         }
-        PrefsTab::Terminal => group(ui, t!("prefs-terminal-group"), |ui| {
-            row(
-                ui,
-                t!("prefs-mono-size"),
-                Some("Cascadia Mono / Consolas".into()),
-                |ui| {
+        PrefsTab::Terminal => {
+            group(ui, t!("history-title"), |ui| {
+                row(
+                    ui,
+                    t!("history-enable"),
+                    Some(t!("history-note").to_string()),
+                    |ui| {
+                        if ui.switch(&mut prefs.history_enabled, "").changed() {
+                            actions.prefs_changed = true;
+                        }
+                    },
+                );
+                row(ui, t!("history-rows"), None, |ui| {
                     if ui
-                        .select(
-                            &mut prefs.terminal_font_size,
-                            &[
-                                (12u32, "12 px"),
-                                (13, "13 px"),
-                                (14, "14 px"),
-                                (15, "15 px"),
-                            ],
-                        )
+                        .number_input(&mut prefs.history_rows, 1..=12)
                         .w(136)
                         .changed()
                     {
                         actions.prefs_changed = true;
                     }
-                },
-            );
-            row(ui, t!("prefs-cursor-shape"), None, |ui| {
-                let options = [
-                    (CursorStyle::Block, t!("prefs-cursor-block").to_string()),
-                    (CursorStyle::Bar, t!("prefs-cursor-bar").to_string()),
-                    (
-                        CursorStyle::Underline,
-                        t!("prefs-cursor-underline").to_string(),
-                    ),
-                ];
-                if ui
-                    .select(&mut prefs.cursor_style, &options)
-                    .w(136)
-                    .changed()
-                {
-                    actions.prefs_changed = true;
-                }
+                });
+                row(
+                    ui,
+                    t!("history-clear-title"),
+                    Some(t!("history-clear-note").to_string()),
+                    |ui| {
+                        if ui
+                            .button(t!("history-clear"))
+                            .icon(IconName::Trash)
+                            .clicked()
+                        {
+                            ui.open_dialog(super::modals::DIALOG_CLEAR_HISTORY);
+                        }
+                    },
+                );
             });
-        }),
+            group(ui, t!("prefs-terminal-group"), |ui| {
+                row(
+                    ui,
+                    t!("prefs-mono-size"),
+                    Some("Cascadia Mono / Consolas".into()),
+                    |ui| {
+                        if ui
+                            .select(
+                                &mut prefs.terminal_font_size,
+                                &[
+                                    (12u32, "12 px"),
+                                    (13, "13 px"),
+                                    (14, "14 px"),
+                                    (15, "15 px"),
+                                ],
+                            )
+                            .w(136)
+                            .changed()
+                        {
+                            actions.prefs_changed = true;
+                        }
+                    },
+                );
+                row(ui, t!("prefs-cursor-shape"), None, |ui| {
+                    let options = [
+                        (CursorStyle::Block, t!("prefs-cursor-block").to_string()),
+                        (CursorStyle::Bar, t!("prefs-cursor-bar").to_string()),
+                        (
+                            CursorStyle::Underline,
+                            t!("prefs-cursor-underline").to_string(),
+                        ),
+                    ];
+                    if ui
+                        .select(&mut prefs.cursor_style, &options)
+                        .w(136)
+                        .changed()
+                    {
+                        actions.prefs_changed = true;
+                    }
+                });
+            });
+        }
         PrefsTab::Connections => {
             group(ui, "SSH Config", |ui| {
                 ui.text(t!("prefs-import-note")).w_fill().text_sm().muted();

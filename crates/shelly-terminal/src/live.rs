@@ -13,6 +13,8 @@ pub struct LiveTerminal {
     pub engine: SharedTerminal,
     pub snapshot: Arc<TerminalSnapshot>,
     send: Arc<dyn Fn(TerminalRequest) -> bool + Send + Sync>,
+    /// Zero means that command suggestions are disabled.
+    pub history_rows: usize,
     pub find_open: bool,
     pub find_query: String,
     pub last_mouse: Option<(usize, usize)>,
@@ -41,6 +43,7 @@ impl LiveTerminal {
             engine,
             snapshot,
             send: Arc::new(send),
+            history_rows: 0,
             find_open: false,
             find_query: String::new(),
             last_mouse: None,

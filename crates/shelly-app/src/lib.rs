@@ -656,6 +656,18 @@ impl ShellyApp {
         let host_snapshot = active_idx.map(|index| self.sessions[index].host.clone());
         let files_snapshot = self.workspace.files.as_slice();
         let palette = terminal_palette(self.active_theme, self.prefs.terminal_tone);
+        if let Some(index) = active_idx {
+            let session = &mut self.sessions[index];
+            for pane in std::iter::once(&mut session.primary).chain(&mut session.secondary) {
+                if let Some(live) = &mut pane.live {
+                    live.history_rows = if self.prefs.history_enabled {
+                        self.prefs.history_rows.clamp(1, 12) as usize
+                    } else {
+                        0
+                    };
+                }
+            }
+        }
         let font_size = self.prefs.terminal_font_size;
         let mut split_primary_width = self.prefs.terminal_split_width;
 
@@ -1196,6 +1208,7 @@ impl ShellyApp {
             if pane.connection_state != ConnectionState::Connected {
                 return false;
             }
+            live.engine.history_cancel_line();
             return live
                 .input(format!("{}\r", command.trim_end_matches(['\r', '\n'])).into_bytes());
         }
@@ -2282,6 +2295,21 @@ impl App for ShellyApp {
             self.persist_state();
             ui.toast(t!("toast-removed", alias = removed.alias));
         }
+        if modal_actions.clear_history || modal_actions.prefs_changed {
+            for session in &self.sessions {
+                for pane in std::iter::once(&session.primary).chain(&session.secondary) {
+                    if let Some(live) = &pane.live {
+                        live.engine.update_history(
+                            self.prefs.history_enabled,
+                            modal_actions.clear_history,
+                        );
+                    }
+                }
+            }
+            if modal_actions.clear_history {
+                ui.toast(t!("history-cleared")).success();
+            }
+        }
         if modal_actions.prefs_changed {
             self.apply_preferences(ui);
             if let Some(tray) = &self.tray {
@@ -2697,6 +2725,10 @@ mod tests {
         ctx.frame(&mut target, &mut app);
         assert!(!app.workspace.documents[0].dragging);
         assert_eq!(app.workspace.documents[0].scroll_line, scroll);
+    }
+
+    mod command_history {
+        include!("ui/tests/history.rs");
     }
 
     #[test]

@@ -8,6 +8,7 @@ use cpui::{FileDialog, IconName, Key, Ui, t};
 use shelly_domain::{AuthMethod, HostProfile, SnippetItem, UserPreferences};
 use zeroize::Zeroizing;
 
+pub const DIALOG_CLEAR_HISTORY: &str = "shelly-clear-history";
 pub const DIALOG_PALETTE: &str = "shelly-command-palette";
 pub const DIALOG_HOST_EDITOR: &str = "shelly-host-editor";
 pub const DIALOG_PREFERENCES: &str = "shelly-preferences";
@@ -143,6 +144,7 @@ pub struct ModalActions {
     pub toggle_ide_mode: bool,
     pub open_preferences: bool,
     pub prefs_changed: bool,
+    pub clear_history: bool,
     pub check_updates: bool,
     pub auto_check_updates_changed: Option<bool>,
     pub open_release_url: Option<String>,
@@ -537,6 +539,13 @@ pub fn render_modals(
         snippet_form,
         &mut actions,
     );
+    actions.clear_history = ui
+        .alert_dialog(DIALOG_CLEAR_HISTORY, t!("history-clear-title"))
+        .description(t!("history-clear-note"))
+        .cancel(t!("common-cancel"))
+        .confirm(t!("history-clear"))
+        .danger()
+        .confirmed();
     // ==================== 4. Remove Host Alert Dialog ====================
     let alias_text = remove_target_alias.unwrap_or("");
     let confirmed = ui
