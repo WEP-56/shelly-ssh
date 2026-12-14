@@ -17,7 +17,7 @@ pub(crate) fn lock_profile(dir: &std::path::Path) -> anyhow::Result<std::fs::Fil
 impl ShellyApp {
     pub(crate) fn request_close(&mut self, explicit: bool) -> bool {
         self.save_window();
-        if !explicit && !self.allow_quit && self.prefs.close_to_tray {
+        if !self.mcp_mode && !explicit && !self.allow_quit && self.prefs.close_to_tray {
             if self.tray.as_ref().is_some_and(|tray| tray.hide()) {
                 return false;
             }
@@ -35,11 +35,16 @@ impl ShellyApp {
     pub(crate) fn initialize_desktop(&mut self, ui: &mut Ui<'_>) {
         if cfg!(windows) {
             if let Some(window) = &self.native_window {
-                match shelly_win32::desktop::Tray::attach(
-                    window,
-                    &t!("tray-show").to_string(),
-                    &t!("tray-quit").to_string(),
-                ) {
+                let hook = if self.mcp_mode {
+                    shelly_win32::desktop::Tray::supervisor(window)
+                } else {
+                    shelly_win32::desktop::Tray::attach(
+                        window,
+                        &t!("tray-show").to_string(),
+                        &t!("tray-quit").to_string(),
+                    )
+                };
+                match hook {
                     Ok(tray) => self.tray = Some(tray),
                     Err(error) => {
                         ui.toast(format!("{}: {error}", t!("tray-unavailable")))
@@ -85,6 +90,10 @@ impl ShellyApp {
             let Some(window) = &self.native_window else {
                 return;
             };
+            if window.is_minimized() == Some(true) {
+                // Restore will cause a redraw; don't dispatch or spin meanwhile.
+                return;
+            }
             if window.is_visible() != Some(true) {
                 ui.request_repaint();
                 return;
@@ -188,6 +197,23 @@ mod tests {
         drop(first);
         assert!(lock_profile(dir.path()).is_ok());
     }
+    #[test]
+    fn supervisor_close_respects_dirty_work_even_when_desktop_prefers_the_tray() {
+        let mut app = ShellyApp::from_snapshot(
+            VaultStore::new_ephemeral(),
+            VaultSnapshot::demo(),
+            None,
+            true,
+        );
+        app.mcp_mode = true;
+        app.prefs.close_to_tray = true;
+        app.workspace.documents[0].is_modified = true;
+        assert!(!app.request_close(false));
+        assert!(app.confirm_quit);
+        app.workspace.documents[0].is_modified = false;
+        assert!(app.request_close(false));
+    }
+
     #[test]
     fn close_without_tray_never_hides_or_discards_dirty_work() {
         let mut app = ShellyApp::from_snapshot(

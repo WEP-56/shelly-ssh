@@ -171,12 +171,15 @@ mod imp {
         available: Cell<bool>,
         attached: Cell<bool>,
         quitting: Cell<bool>,
-        taskbar_created: u32,
+        taskbar_created: Option<u32>,
         labels: RefCell<(String, String)>,
         icon: HICON,
     }
     impl State {
         fn notify(&self, action: u32) -> bool {
+            if self.taskbar_created.is_none() {
+                return false;
+            }
             let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
             data.cbSize = std::mem::size_of_val(&data) as u32;
             data.hWnd = self.hwnd;
@@ -205,6 +208,21 @@ mod imp {
     pub struct Tray(Rc<State>);
     impl Tray {
         pub fn attach(window: &Window, show: &str, quit: &str) -> io::Result<Self> {
+            Self::attach_inner(window, show, quit, true)
+        }
+
+        /// Keep the close/restore hook for authentication prompts, unsaved
+        /// work and stdio EOF, but never register a notification-area icon.
+        pub fn supervisor(window: &Window) -> io::Result<Self> {
+            Self::attach_inner(window, "", "", false)
+        }
+
+        fn attach_inner(
+            window: &Window,
+            show: &str,
+            quit: &str,
+            with_icon: bool,
+        ) -> io::Result<Self> {
             let RawWindowHandle::Win32(handle) =
                 window.window_handle().map_err(io::Error::other)?.as_raw()
             else {
@@ -225,7 +243,8 @@ mod imp {
                 available: Cell::new(false),
                 attached: Cell::new(true),
                 quitting: Cell::new(false),
-                taskbar_created: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
+                taskbar_created: with_icon
+                    .then(|| unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) }),
                 labels: RefCell::new((show.into(), quit.into())),
                 icon,
             });
@@ -237,9 +256,11 @@ mod imp {
                 return Err(io::Error::last_os_error());
             }
             let tray = Self(state);
-            tray.0.available.set(tray.0.notify(NIM_ADD));
-            if !tray.0.available.get() {
-                return Err(io::Error::other("Could not add notification icon"));
+            if with_icon {
+                tray.0.available.set(tray.0.notify(NIM_ADD));
+                if !tray.0.available.get() {
+                    return Err(io::Error::other("Could not add notification icon"));
+                }
             }
             Ok(tray)
         }
@@ -323,13 +344,13 @@ mod imp {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             return 0;
-        } else if msg == state.taskbar_created {
+        } else if state.taskbar_created == Some(msg) {
             state.available.set(state.notify(NIM_ADD));
             if !state.available.get() {
                 state.show();
             }
             return 0;
-        } else if msg == CALLBACK {
+        } else if msg == CALLBACK && state.taskbar_created.is_some() {
             match lp as u32 {
                 WM_LBUTTONUP | WM_LBUTTONDBLCLK => state.show(),
                 WM_RBUTTONUP | WM_CONTEXTMENU => unsafe {
@@ -417,6 +438,9 @@ mod imp {
     pub struct Tray;
     impl Tray {
         pub fn attach(_: &winit::window::Window, _: &str, _: &str) -> std::io::Result<Self> {
+            Err(std::io::Error::other("Windows only"))
+        }
+        pub fn supervisor(_: &winit::window::Window) -> std::io::Result<Self> {
             Err(std::io::Error::other("Windows only"))
         }
         pub fn set_labels(&self, _: &str, _: &str) {}
