@@ -310,11 +310,14 @@ pub fn render(
                             .icon(IconName::History)
                             .clicked()
                     {
-                        actions.copy_text = live
+                        if let Some(hook) = live
                             .engine
-                            .history_hook(&uuid::Uuid::new_v4().simple().to_string());
-                        ui.toast(t!("history-copied"));
-                        ui.focus(&canvas);
+                            .history_hook(&uuid::Uuid::new_v4().simple().to_string())
+                        {
+                            ui.copy_text(hook);
+                            ui.toast(t!("history-copied"));
+                            ui.focus(&canvas);
+                        }
                     }
                     if ui.menu_item(t!("terminal-find")).clicked() {
                         live.find_open = true;

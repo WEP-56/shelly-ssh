@@ -36,7 +36,7 @@ fn real_canvas_history_fill_is_local_and_never_submits_a_command() {
             step += 1;
             ctx.input.time = Some(start + Duration::from_millis(step * 50));
             ctx.frame(&mut target, &mut app);
-            if step > 4
+            if step == 13
                 && let Some(dir) = std::env::var_os("SHELLY_HISTORY_PREVIEW")
             {
                 let suffix = if bottom { "up" } else { "down" };
@@ -106,5 +106,24 @@ fn real_canvas_history_fill_is_local_and_never_submits_a_command() {
         press(Key::Tab);
         assert_eq!(sent.lock().unwrap().last().unwrap(), b"\t");
         assert_eq!(sent.lock().unwrap().len(), 2);
+
+        term.feed(
+            format!(
+                "\x1b[2J\x1b[{row};1H\x1b[?2004huser@dev:~/project$ \x1b]133;Shelly;{TAG};B;8\x07g"
+            )
+            .as_bytes(),
+        );
+        for _ in 0..4 {
+            frame(&mut ctx);
+        }
+        ctx.input.pointer = Some((255., if bottom { 520. } else { 160. }));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        frame(&mut ctx);
+        ctx.input.released = true;
+        ctx.input.down = false;
+        frame(&mut ctx);
+        assert_eq!(sent.lock().unwrap().last().unwrap(), b"it status");
+        assert_eq!(sent.lock().unwrap().len(), 3);
     }
 }

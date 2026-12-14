@@ -1,5 +1,5 @@
 //! The picker shares the terminal canvas (and its focus/IME), never layout space.
-use cpui::{CursorIcon, Font, IconName, Key, KeyCode, Painter, Rect, Shortcut, Ui, t};
+use cpui::{Color, CursorIcon, Font, IconName, Key, KeyCode, Painter, Rect, Shortcut, Ui, t};
 use shelly_terminal::{engine::Suggestions, live::LiveTerminal};
 
 const HEAD: f32 = 29.;
@@ -114,7 +114,11 @@ impl Picker {
         self.over = pointer.is_some_and(|(x, y)| rect.contains(x, y));
         let bg = theme.surface;
         let muted = theme.muted_foreground;
-        let accent = theme.accent;
+        let accent = if theme.is_dark() {
+            Color::hex(0x90BCFF)
+        } else {
+            Color::hex(0x265BAD)
+        };
         let x = rect.x;
         let y = rect.y;
         let w = rect.w;
@@ -123,7 +127,7 @@ impl Picker {
             p.rounded(
                 Rect::new(x - n, y - n + 2., w + 2. * n, h + 2. * n),
                 10. + n,
-                theme.shadow.alpha(0.055 * self.show),
+                theme.shadow.alpha(0.028 * self.show),
             );
         }
         p.rounded(rect, 11., theme.border);
@@ -152,7 +156,7 @@ impl Picker {
                     row,
                     7.,
                     if selected {
-                        bg.mix(accent, 0.16)
+                        bg.mix(accent, 0.13)
                     } else {
                         theme.muted
                     },
