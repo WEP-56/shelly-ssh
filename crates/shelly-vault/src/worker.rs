@@ -1,6 +1,10 @@
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
 };
 
@@ -19,6 +23,7 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 
 struct Shared {
     history: shelly_domain::command_history::CommandHistory,
+    history_queued: AtomicBool,
     snapshot: Mutex<VaultSnapshot>,
     errors: Mutex<Vec<String>>,
     wake: Mutex<Option<Wake>>,
@@ -93,6 +98,7 @@ impl VaultStore {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let shared = Arc::new(Shared {
             history: Default::default(),
+            history_queued: AtomicBool::new(false),
             snapshot: Mutex::new(VaultSnapshot::default()),
             errors: Mutex::new(Vec::new()),
             wake: Mutex::new(None),
@@ -208,16 +214,21 @@ impl VaultStore {
     /// Only queue an encrypted write after an import, confirmed command or explicit clear.
     pub fn sync_command_history(&self) -> Result<()> {
         let state = self.0.shared.clone();
-        if !state.history.take_dirty() {
+        if !state.history.is_dirty() || state.history_queued.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
         let result = self.enqueue(Box::new(move |db| {
-            if let Err(error) = db.save_history(&state.history.snapshot()) {
+            // A lock queued before this job may already have drained the shelf.
+            // An empty locked snapshot is not an explicit user clear.
+            state.history_queued.store(false, Ordering::Release);
+            if state.history.take_dirty()
+                && let Err(error) = db.save_history(&state.history.snapshot())
+            {
                 state.report(&error);
             }
         }));
         if let Err(error) = &result {
-            self.0.shared.history.retry();
+            self.0.shared.history_queued.store(false, Ordering::Release);
             self.0.shared.report(error);
         }
         result
@@ -251,10 +262,13 @@ impl VaultStore {
     pub async fn lock(&self) -> Result<()> {
         let state = self.0.shared.clone();
         self.call(move |db| {
-            if state.history.take_dirty() {
-                db.save_history(&state.history.snapshot())?;
+            if let Some(commands) = state.history.lock_and_drain()
+                && let Err(error) = db.save_history(&commands)
+            {
+                state.history.restore((!db.is_locked()).then_some(commands));
+                state.history.retry();
+                return Err(error);
             }
-            state.history.restore(None);
             db.lock();
             Ok(())
         })
@@ -299,4 +313,42 @@ impl VaultStore {
         self.call(move |db| db.forget_host_key(&hostname, port))
             .await
     }
+}
+
+#[tokio::test]
+async fn queued_refresh_after_lock_does_not_delete_the_shelf() {
+    use std::task::{Context, Waker};
+    let dir = tempfile::tempdir().unwrap();
+    let store = VaultStore::open(dir.path()).unwrap();
+    let phrase = || Zeroizing::new("test phrase".to_owned());
+    store.set_password(phrase()).await.unwrap();
+    let history = store.command_history();
+    history.record("pnpm run inspect".to_owned());
+    let (release, wait) = mpsc::channel();
+    store
+        .enqueue(Box::new(move |_| {
+            let _ = wait.recv();
+        }))
+        .unwrap();
+    // Deterministically enqueue lock first, then a frame's dirty-history sync.
+    let mut lock = Box::pin(store.lock());
+    assert!(
+        lock.as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    store.sync_command_history().unwrap();
+    release.send(()).unwrap();
+    lock.as_mut().await.unwrap();
+    store.flush().await.unwrap();
+    assert!(history.is_locked());
+    store.unlock(phrase()).await.unwrap();
+    assert_eq!(history.snapshot(), ["pnpm run inspect"]);
+    history.clear();
+    store.flush().await.unwrap();
+    drop(lock);
+    drop(store);
+    let reopened = VaultStore::open(dir.path()).unwrap();
+    reopened.unlock(phrase()).await.unwrap();
+    assert!(reopened.command_history().is_empty());
 }

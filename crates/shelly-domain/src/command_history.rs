@@ -121,7 +121,13 @@ impl CommandHistory {
     /// The Vault worker owns lifecycle and serialization. Never load data around a lock.
     pub fn restore(&self, commands: Option<Vec<String>>) {
         let mut shelf = self.state.lock().expect("history mutex");
+        // While locked only clear() can dirty the shelf. Never undo such a
+        // request when an already queued unlock finishes reading the old data.
+        let clear_pending = shelf.locked && self.is_dirty();
         shelf.locked = commands.is_none();
+        if clear_pending {
+            return;
+        }
         shelf.cache = None;
         shelf.commands = commands
             .unwrap_or_default()
@@ -133,8 +139,21 @@ impl CommandHistory {
         self.dirty.store(false, Ordering::Release);
     }
 
+    pub fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
+    }
+    /// Only the serialized Vault worker may acknowledge pending writes.
     pub fn take_dirty(&self) -> bool {
         self.dirty.swap(false, Ordering::AcqRel)
+    }
+    /// Stop imports and detach the final pending data in a single critical section.
+    pub fn lock_and_drain(&self) -> Option<Vec<String>> {
+        let mut shelf = self.state.lock().expect("history mutex");
+        shelf.locked = true;
+        shelf.cache = None;
+        shelf.version = shelf.version.wrapping_add(1);
+        let commands = std::mem::take(&mut shelf.commands);
+        self.take_dirty().then_some(commands)
     }
     pub fn retry(&self) {
         self.dirty.store(true, Ordering::Release);
