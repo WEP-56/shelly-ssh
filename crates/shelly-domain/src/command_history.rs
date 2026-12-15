@@ -13,7 +13,7 @@ pub const MAX_COMMAND_BYTES: usize = 16 * 1024;
 struct Shelf {
     // Newest first; repeated imports keep the more recent local ordering.
     commands: Vec<String>,
-    cache: Option<(String, Arc<Vec<String>>)>,
+    cache: Option<(bool, String, Arc<Vec<String>>)>,
     locked: bool,
     version: u64,
 }
@@ -30,9 +30,19 @@ impl CommandHistory {
     }
 
     pub fn matching(&self, prefix: &str) -> (u64, Arc<Vec<String>>) {
+        self.lookup(prefix, false)
+    }
+
+    /// A local search is not a shell prefix: it spans the complete shared shelf.
+    pub fn search(&self, text: &str) -> (u64, Arc<Vec<String>>) {
+        self.lookup(&text.to_lowercase(), true)
+    }
+
+    fn lookup(&self, text: &str, search: bool) -> (u64, Arc<Vec<String>>) {
         let mut shelf = self.state.lock().expect("history mutex");
-        if let Some((previous, matches)) = &shelf.cache
-            && previous == prefix
+        if let Some((mode, previous, matches)) = &shelf.cache
+            && *mode == search
+            && previous == text
         {
             return (shelf.version, matches.clone());
         }
@@ -40,11 +50,17 @@ impl CommandHistory {
             shelf
                 .commands
                 .iter()
-                .filter(|cmd| cmd.len() > prefix.len() && cmd.starts_with(prefix))
+                .filter(|cmd| {
+                    if search {
+                        text.is_empty() || cmd.contains(text) || cmd.to_lowercase().contains(text)
+                    } else {
+                        cmd.len() > text.len() && cmd.starts_with(text)
+                    }
+                })
                 .cloned()
                 .collect(),
         );
-        shelf.cache = Some((prefix.into(), matches.clone()));
+        shelf.cache = Some((search, text.into(), matches.clone()));
         (shelf.version, matches)
     }
 

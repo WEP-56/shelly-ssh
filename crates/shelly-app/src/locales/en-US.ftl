@@ -328,7 +328,10 @@ updates-download-note = Updates are only downloaded and installed manually from 
 updates-open-failed = Could not open a browser. Visit GitHub Releases manually.
 
 history-title = Command history
-history-keys = ↑↓ Select    Tab Fill    Esc Close
+history-search = Search history
+history-keys = ↑↓ Select   Tab Search   Esc Close
+history-confirm = Tab / Enter Fill
+history-empty = No matches
 history-enable = Suggest past commands at the cursor
 history-note = Share commands across hosts and tabs in the encrypted local Vault. In a trusted Bash 5.1+ session, right-click Connect and import Bash history, review and press Enter. History may contain sensitive arguments.
 history-rows = Maximum rows per page (1–12)

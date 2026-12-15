@@ -100,7 +100,7 @@ pub fn render(
                         if row >= 0 && row < view.size.rows as i32 {
                             let x = 14.0 + view.cursor.point.column.0 as f32 * cell_width;
                             let y = 12.0 + row as f32 * line_h;
-                            if !ime.preedit().is_empty() {
+                            if !picker.captures_text() && !ime.preedit().is_empty() {
                                 p.text(font, (x, y), ime.preedit(), palette.fg);
                             }
                             let caret = Rect::new(x, y, cell_width, line_h);
@@ -280,7 +280,14 @@ pub fn render(
                         }
                     }
                 }
-                if !encoded_text
+                if picker.captures_text() {
+                    if let Some(ime) = ui.ime_on(&canvas)
+                        && !ime.text().is_empty()
+                    {
+                        let value = ime.text().to_owned();
+                        picker.text(ui, &value);
+                    }
+                } else if !encoded_text
                     && let Some(ime) = ui.ime_on(&canvas)
                     && !ime.text().is_empty()
                 {
@@ -318,6 +325,27 @@ pub fn render(
                             }
                         } else {
                             ui.toast(t!("terminal-clipboard-empty")).danger();
+                        }
+                    }
+                    if live.history_rows > 0
+                        && state == ConnectionState::Connected
+                        && !live.find_open
+                        && live.engine.history_at_prompt()
+                        && ui
+                            .menu_item(t!("history-search"))
+                            .icon(IconName::Search)
+                            .clicked()
+                    {
+                        live.engine.history_begin_edit();
+                        if live
+                            .engine
+                            .history_lookup(live.snapshot.revision, Some(""))
+                            .is_some()
+                        {
+                            picker.focus_search(ui);
+                            ui.focus(&canvas);
+                        } else {
+                            ui.toast(t!("history-locked")).danger();
                         }
                     }
                     if live.history_rows == 0

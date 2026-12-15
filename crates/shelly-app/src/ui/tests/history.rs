@@ -101,6 +101,8 @@ fn real_canvas_history_fill_is_local_and_never_submits_a_command() {
         };
         press(Key::Down);
         press(Key::Tab);
+        assert!(sent.lock().unwrap().is_empty());
+        press(Key::Tab);
         assert_eq!(*sent.lock().unwrap(), vec![b"it log --oneline -8".to_vec()]);
         term.feed(format!("\r\n\x1b[?2004h$ \x1b]133;Shelly;{TAG};B;7\x07g").as_bytes());
         press(Key::Escape);
@@ -126,5 +128,48 @@ fn real_canvas_history_fill_is_local_and_never_submits_a_command() {
         frame(&mut ctx);
         assert_eq!(sent.lock().unwrap().last().unwrap(), b"it status");
         assert_eq!(sent.lock().unwrap().len(), 3);
+
+        // The header accepts IME input locally, including composition confirmation.
+        // The search term is not a prefix of the replacement.
+        shared.record("rg '数据' | sort".to_owned());
+        let new_prompt = |id| {
+            term.feed(format!("\x1b[2J\x1b[{row};1H\x1b[?2004huser@dev:~/project$ \x1b]133;Shelly;{TAG};B;{id}\x07g").as_bytes());
+        };
+        let mut press = |ctx: &mut Context, key: Option<Key>| {
+            if let Some(key) = key {
+                ctx.input.keys.push(key);
+                ctx.input.shortcuts.push(Shortcut {
+                    key: KeyCode::Named(key),
+                    mods: Default::default(),
+                });
+            }
+            frame(ctx);
+        };
+        new_prompt(9);
+        // First frame updates the live snapshot; second frame paints the new picker.
+        press(&mut ctx, None);
+        press(&mut ctx, Some(Key::Tab));
+        ctx.input.preedit = "shu ju".to_owned();
+        press(&mut ctx, Some(Key::Enter));
+        ctx.input.preedit.clear();
+        ctx.input.text = "数据".to_owned();
+        press(&mut ctx, Some(Key::Enter));
+        assert_eq!(sent.lock().unwrap().len(), 3);
+        press(&mut ctx, Some(Key::Enter));
+        assert_eq!(
+            sent.lock().unwrap().last().unwrap(),
+            "\x15\x1b[200~rg '数据' | sort\x1b[201~".as_bytes()
+        );
+
+        new_prompt(10);
+        press(&mut ctx, None);
+        press(&mut ctx, Some(Key::Tab));
+        ctx.input.text = "no-hit".to_owned();
+        press(&mut ctx, Some(Key::Enter));
+        press(&mut ctx, Some(Key::Enter));
+        press(&mut ctx, Some(Key::Escape));
+        assert_eq!(sent.lock().unwrap().len(), 4);
+        press(&mut ctx, Some(Key::Tab));
+        assert_eq!(sent.lock().unwrap().last().unwrap(), b"\t");
     }
 }

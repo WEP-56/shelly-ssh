@@ -24,7 +24,8 @@ pub(super) struct History {
 
 pub struct Suggestions {
     pub commands: std::sync::Arc<Vec<String>>,
-    pub prefix_len: usize,
+    prefix: String,
+    query: Option<String>,
     pub version: u64,
 }
 
@@ -304,6 +305,11 @@ impl SharedTerminal {
     }
 
     pub fn history_suggestions(&self, revision: u64) -> Option<Suggestions> {
+        self.history_lookup(revision, None)
+    }
+
+    /// Some(query) keeps the picker active even with no search hits.
+    pub fn history_lookup(&self, revision: u64, query: Option<&str>) -> Option<Suggestions> {
         let engine = self.inner.lock().expect("terminal mutex");
         let history = engine.history.as_ref()?;
         let (_, start) = history.prompt?;
@@ -311,12 +317,13 @@ impl SharedTerminal {
         let end = grid.cursor.point;
         let mode = engine.term.mode();
         if !history.enabled
+            || history.commands.is_locked()
             || self.revision() != revision
             || grid.display_offset() != 0
             || !mode.contains(Mode::BRACKETED_PASTE | Mode::SHOW_CURSOR)
             || mode.intersects(Mode::ALT_SCREEN | Mode::MOUSE_MODE)
             || start.line != end.line
-            || start.column >= end.column
+            || start.column > end.column
             || engine
                 .term
                 .selection
@@ -346,33 +353,52 @@ impl SharedTerminal {
                 }
             }
         }
-        if prefix.trim().is_empty() {
+        if prefix.trim().is_empty() && !(prefix.is_empty() && query.is_some()) {
             return None;
         }
-        let (version, commands) = history.commands.matching(&prefix);
-        (!commands.is_empty()).then_some(Suggestions {
+        let (version, commands) = match query {
+            Some(q) if !q.is_empty() || prefix.is_empty() => history.commands.search(q),
+            _ => history.commands.matching(&prefix),
+        };
+        (query.is_some() || !commands.is_empty()).then_some(Suggestions {
             commands,
-            prefix_len: prefix.len(),
+            query: query.map(str::to_owned),
+            prefix,
             version,
         })
     }
 
     /// Recheck the terminal and shelf after the keyboard or pointer event.
-    pub fn history_suffix(
+    pub fn history_fill(
         &self,
         revision: u64,
         shown: &Suggestions,
         index: usize,
     ) -> Option<Vec<u8>> {
-        let current = self.history_suggestions(revision)?;
+        let current = self.history_lookup(revision, shown.query.as_deref())?;
         let cmd = current.commands.get(index)?;
         if current.version != shown.version
             || shown.commands.get(index)? != cmd
-            || current.prefix_len != shown.prefix_len
+            || current.prefix != shown.prefix
         {
             return None;
         }
-        Some(cmd.get(current.prefix_len..)?.as_bytes().to_vec())
+        if !current.prefix.is_empty()
+            && let Some(suffix) = cmd.strip_prefix(&current.prefix)
+        {
+            return Some(suffix.as_bytes().to_vec());
+        }
+        // Only explicit search can replace the line. The verified prompt starts
+        // an unwrapped line, cursor at its end, bracketed paste still enabled.
+        // Readline Ctrl+U clears to the start regardless of Unicode cell width.
+        // Never replay control bytes from a command, or synthesize a Return.
+        shown.query.as_ref()?;
+        let clear = if current.prefix.is_empty() {
+            ""
+        } else {
+            "\x15"
+        };
+        Some(format!("{clear}\x1b[200~{cmd}\x1b[201~").into_bytes())
     }
 }
 

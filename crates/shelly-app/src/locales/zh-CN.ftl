@@ -328,7 +328,10 @@ updates-download-note = 更新仅从 GitHub Releases 手动下载和安装。
 updates-open-failed = 无法打开浏览器，请手动访问 GitHub Releases。
 
 history-title = 历史命令
-history-keys = ↑↓ 选择    Tab 填入    Esc 关闭
+history-search = 搜索历史命令
+history-keys = ↑↓ 选择    Tab 搜索    Esc 关闭
+history-confirm = Tab / Enter 填入
+history-empty = 没有匹配的历史命令
 history-enable = 在光标旁建议历史命令
 history-note = 所有主机和标签页共享建议，由本机 Vault 加密保存。可信 Bash 5.1+ 终端右键「接入并导入 Bash 历史」，检查后回车。历史可能包含敏感参数。
 history-rows = 每页最多显示（1–12 条）

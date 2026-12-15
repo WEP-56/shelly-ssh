@@ -130,12 +130,12 @@ fn history_import_and_fresh_commands_follow_the_vault_across_tabs() {
         let seen = other.history_suggestions(other.revision()).unwrap();
         assert_eq!(seen.commands.len(), 212);
         assert_eq!(
-            other.history_suffix(other.revision(), &seen, 0).unwrap(),
+            other.history_fill(other.revision(), &seen, 0).unwrap(),
             b"npm build && ./my-app"
         );
         other.feed("npm test | grep '测".as_bytes());
         assert_eq!(cmds(&other), ["pnpm test | grep '测试'"]);
-        assert!(other.history_suffix(other.revision(), &seen, 0).is_none());
+        assert!(other.history_fill(other.revision(), &seen, 0).is_none());
     }
     other.feed(b"\r\n\x1b[?2004lPassword: ");
     other.history_begin_edit();
@@ -251,4 +251,90 @@ with tempfile.TemporaryDirectory() as home:
     );
     t.feed(b"e");
     assert_eq!(cmds(&t), ["echo '中文入库' | cat"]);
+}
+
+#[test]
+fn explicit_search_spans_hosts_and_revalidates_the_original_prompt() {
+    let t = armed();
+    let shelf = CommandHistory::default();
+    t.share_history(&shelf);
+    shelf.import(vec![
+        "git log --oneline".into(),
+        "echo 'PaTh 数据'".into(),
+        "数据脚本".into(),
+    ]);
+    prompt(&t, 8);
+    let rev = t.revision();
+    assert!(t.history_suggestions(rev).is_none());
+    let all = t.history_lookup(rev, Some("")).unwrap();
+    assert_eq!(all.commands.len(), 3);
+    assert_eq!(
+        t.history_fill(rev, &all, 0).unwrap(),
+        "\x1b[200~数据脚本\x1b[201~".as_bytes()
+    );
+    t.feed("数据".as_bytes());
+    let rev = t.revision();
+    let result = t.history_lookup(rev, Some("PATH")).unwrap();
+    assert_eq!(result.commands.as_slice(), ["echo 'PaTh 数据'"]);
+    let wire = t.history_fill(rev, &result, 0).unwrap();
+    assert_eq!(wire, "\x15\x1b[200~echo 'PaTh 数据'\x1b[201~".as_bytes());
+    assert!(!wire.contains(&b'\r') && !wire.contains(&b'\n'));
+    #[cfg(target_os = "linux")]
+    {
+        // Query Readline's current edit buffer without pressing Return.
+        let script = r#"
+import os, pty, sys, select, time, tempfile, signal
+with tempfile.TemporaryDirectory() as home:
+    pid, fd = pty.fork()
+    if not pid:
+        os.execve('/bin/bash', ['bash','--noprofile','--norc','-i'],
+            dict(HOME=home, PATH='/usr/bin:/bin', TERM='xterm-256color', LANG='C.UTF-8', PS1='qa@host:~$ '))
+    def read_until(marker):
+        data = b''
+        stop = time.monotonic() + 5
+        while marker not in data:
+            assert time.monotonic() < stop, data[-240:]
+            if select.select([fd],[],[],0.1)[0]:
+                data += os.read(fd,16384)
+        return data
+    try:
+        read_until(b'qa@host:~$ ')
+        os.write(fd, b"""bind -x '"\\C-x\\C-v": printf "\\nLINE:%s/END\\n" "$READLINE_LINE"'\r""")
+        read_until(b'qa@host:~$ ')
+        os.write(fd, "数据".encode())
+        read_until("数据".encode())
+        os.write(fd, sys.argv[1].encode())
+        os.write(fd,b"\x18\x16")
+        data=read_until(b'/END')
+        assert ("LINE:echo 'PaTh 数据'/END".encode() in data), data[-240:]
+        assert b'qa@host:~$ ' not in data.split(b'LINE:')[0]
+    finally:
+        os.kill(pid,signal.SIGKILL)
+        os.waitpid(pid,0)
+"#;
+        let out = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(script)
+            .arg(std::str::from_utf8(&wire).unwrap())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(
+        t.history_lookup(rev, Some("unmatched"))
+            .unwrap()
+            .commands
+            .is_empty()
+    );
+    assert_eq!(cmds(&t), ["数据脚本"]);
+    shelf.record("ls -lh".to_owned());
+    assert!(t.history_fill(rev, &result, 0).is_none());
+    let result = t.history_lookup(rev, Some("path")).unwrap();
+    t.feed(b"\r\n\x1b[?2004lPassword: ");
+    assert!(t.history_fill(rev, &result, 0).is_none());
+    assert!(t.history_lookup(t.revision(), Some("path")).is_none());
 }

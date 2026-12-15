@@ -6,12 +6,60 @@ const HEAD: f32 = 29.;
 const ROW: f32 = 29.;
 const PAD: f32 = 5.;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Navigation {
     revision: u64,
     selected: usize,
     shelf_version: u64,
     dismissed: bool,
+    search: Option<Query>,
+}
+
+/// A canvas-local single-line editor. The canvas keeps OS focus so IME text,
+/// committed characters and clipboard paste all use the same route.
+#[derive(Clone, Default)]
+struct Query {
+    text: String,
+    cursor: usize,
+}
+
+impl Query {
+    fn insert(&mut self, text: &str) {
+        let value: String = text
+            .chars()
+            .take(1024)
+            .filter(|ch| !ch.is_control())
+            .take(256usize.saturating_sub(self.text.chars().count()))
+            .collect();
+        self.text.insert_str(self.cursor, &value);
+        self.cursor += value.len();
+    }
+
+    fn edit(&mut self, key: Key) {
+        let prev = self.text[..self.cursor]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(i, _)| i);
+        let next = self.cursor
+            + self.text[self.cursor..]
+                .chars()
+                .next()
+                .map_or(0, char::len_utf8);
+        match key {
+            Key::Left => self.cursor = prev,
+            Key::Right => self.cursor = next,
+            Key::Home => self.cursor = 0,
+            Key::End => self.cursor = self.text.len(),
+            Key::Backspace => {
+                self.text.drain(prev..self.cursor);
+                self.cursor = prev;
+            }
+            Key::Delete => {
+                self.text.drain(self.cursor..next);
+            }
+            _ => {}
+        }
+    }
 }
 
 struct Layout {
@@ -51,15 +99,20 @@ pub(super) struct Picker {
     visible: bool,
     pub over: bool,
     click: Option<usize>,
+    over_search: bool,
+    // Keep swallowing the entire frame if a pending search closes or goes stale.
+    capture: bool,
 }
 
 impl Picker {
     pub fn prepare(ui: &mut Ui<'_>, live: &LiveTerminal, allow: bool) -> Self {
         let mut nav = ui.local(("history-nav", live.identity), Navigation::default);
         let revision = live.snapshot.revision;
+        let capture = nav.search.is_some();
         if nav.revision != revision {
             nav = Navigation {
                 revision,
+                dismissed: capture,
                 ..Default::default()
             };
         }
@@ -67,14 +120,27 @@ impl Picker {
             nav.dismissed = true;
         }
         let max = live.history_rows;
+        // A fast Tab followed by typing may arrive in a single CPUI frame.
+        let opening = ui
+            .input()
+            .shortcuts
+            .first()
+            .is_some_and(|s| s.key == KeyCode::Named(Key::Tab) && s.mods == Default::default());
         let list = (allow
             && max > 0
             && !nav.dismissed
             && !live.find_open
-            && ui.input().preedit.is_empty()
-            && ui.input().text.is_empty())
-        .then(|| live.engine.history_suggestions(revision))
+            && (capture
+                || opening
+                || (ui.input().preedit.is_empty() && ui.input().text.is_empty())))
+        .then(|| {
+            live.engine
+                .history_lookup(revision, nav.search.as_ref().map(|q| q.text.as_str()))
+        })
         .flatten();
+        if list.is_none() && capture {
+            nav.dismissed = true;
+        }
         if let Some(list) = &list
             && nav.shelf_version != list.version
         {
@@ -94,6 +160,8 @@ impl Picker {
             visible: false,
             over: false,
             click: None,
+            over_search: false,
+            capture,
         }
     }
 
@@ -106,7 +174,7 @@ impl Picker {
         let Some(Layout { rect, rows }) = place(
             p.size(),
             caret,
-            self.max.min(list.commands.len()),
+            self.max.min(list.commands.len().max(1)),
             self.show,
         ) else {
             return;
@@ -139,15 +207,83 @@ impl Picker {
         }
         p.rounded(rect, 11., theme.border);
         p.rounded(Rect::new(x + 1., y + 1., w - 2., h - 2.), 10., bg);
-        let heading = t!("history-title").to_string();
-        let hint = t!("history-keys").to_string();
+        let field = Rect::new(x + PAD, y + 4., w - PAD * 2., HEAD - 7.);
+        self.over_search = pointer.is_some_and(|(x, y)| field.contains(x, y));
+        let editing = self.nav.search.is_some();
+        if editing || self.over_search {
+            p.rounded(
+                field,
+                6.,
+                if editing {
+                    bg.mix(accent, 0.085)
+                } else {
+                    theme.muted
+                },
+            );
+        }
+        p.icon(
+            IconName::Search,
+            Rect::new(x + 12., y + 8., 13., 13.),
+            if editing { accent } else { muted },
+        );
         let head_font = Font::ui(12.);
         let key_font = Font::ui(11.);
-        let title_width = p.measure(head_font, &heading);
-        p.text(head_font, (x + 13., y + 7.), heading, muted);
+        let left = x + 33.;
+        let hint = if editing {
+            t!("history-confirm")
+        } else {
+            t!("history-keys")
+        }
+        .to_string();
         let key_width = p.measure(key_font, &hint);
-        if key_width + title_width + 40. < w {
+        let mut text_width = w - 46.;
+        if key_width + 108. < text_width {
             p.text(key_font, (x + w - key_width - 13., y + 8.), hint, muted);
+            text_width -= key_width + 9.;
+        }
+        let preedit = p.ime().map_or("", |ime| ime.preedit());
+        if let Some(query) = &self.nav.search {
+            let mut before = query.text[..query.cursor].to_owned();
+            before.extend(preedit.chars().take(256));
+            // Keep the caret visible for wide glyphs and long clipboard text.
+            let cursor = before.len();
+            before.push_str(&query.text[query.cursor..]);
+            let bounds: Vec<_> = before
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain([before.len()])
+                .collect();
+            let start = bounds[bounds.partition_point(|&offset| {
+                offset < cursor && p.measure(head_font, &before[offset..cursor]) > text_width - 3.
+            })];
+            let cx = left + p.measure(head_font, &before[start..cursor]);
+            let end = bounds[bounds.partition_point(|&offset| {
+                offset <= cursor || p.measure(head_font, &before[start..offset]) <= text_width
+            }) - 1];
+            p.text(
+                head_font,
+                (left, y + 7.),
+                &before[start..end],
+                theme.foreground,
+            );
+            p.line((cx, y + 8.), (cx, y + 22.), 1.2, accent);
+            p.ime_caret(Rect::new(cx, y + 7., 1., 16.));
+        }
+        if self
+            .nav
+            .search
+            .as_ref()
+            .is_none_or(|q| q.text.is_empty() && preedit.is_empty())
+        {
+            p.text(head_font, (left + 2., y + 7.), t!("history-search"), muted);
+        }
+        if list.commands.is_empty() {
+            p.text(
+                head_font,
+                (x + 14., y + HEAD + 6.),
+                t!("history-empty"),
+                muted,
+            );
         }
         let start = self.nav.selected / rows * rows;
         let font = Font::mono(13.);
@@ -200,9 +336,8 @@ impl Picker {
 
     fn fill(&mut self, ui: &mut Ui<'_>, live: &LiveTerminal, index: usize) {
         if let Some(list) = &self.list
-            && let Some(bytes) = live.engine.history_suffix(self.nav.revision, list, index)
+            && let Some(bytes) = live.engine.history_fill(self.nav.revision, list, index)
         {
-            // A printable suffix only. No Enter, no cursor editing, no command execution.
             if !live.input(bytes) {
                 ui.toast(t!("terminal-input-full")).danger();
             }
@@ -213,12 +348,21 @@ impl Picker {
 
     pub fn pointer(&mut self, ui: &mut Ui<'_>, live: &LiveTerminal, canvas: &cpui::Response) {
         if !self.visible {
+            if self.capture {
+                self.nav.dismissed = true;
+            }
             return;
         }
         ui.track_pointer(canvas);
         if self.over {
-            ui.set_cursor(CursorIcon::Pointer);
-            if let Some(i) = self.click {
+            ui.set_cursor(if self.over_search {
+                CursorIcon::Text
+            } else {
+                CursorIcon::Pointer
+            });
+            if self.over_search && canvas.clicked() {
+                self.focus_search(ui);
+            } else if let Some(i) = self.click {
                 self.fill(ui, live, i);
             } else if ui.input().scroll.abs() > 0.1 {
                 self.step(ui, ui.input().scroll > 0.);
@@ -231,13 +375,49 @@ impl Picker {
     fn step(&mut self, ui: &mut Ui<'_>, down: bool) {
         let Some(list) = &self.list else { return };
         let n = list.commands.len();
+        if n == 0 {
+            return;
+        }
         self.nav.selected = (self.nav.selected + if down { 1 } else { n - 1 }) % n;
         ui.request_repaint();
     }
 
+    pub fn captures_text(&self) -> bool {
+        self.capture
+    }
+
+    pub fn focus_search(&mut self, ui: &mut Ui<'_>) {
+        self.nav.dismissed = false;
+        self.nav.search.get_or_insert_with(Query::default);
+        self.capture = true;
+        ui.request_repaint();
+    }
+
+    pub fn text(&mut self, ui: &mut Ui<'_>, value: &str) {
+        if !self.nav.dismissed
+            && let Some(query) = self.nav.search.as_mut()
+        {
+            query.insert(value);
+            self.nav.selected = 0;
+            ui.request_repaint();
+        }
+    }
+
     pub fn key(&mut self, ui: &mut Ui<'_>, live: &LiveTerminal, key: Shortcut) -> bool {
-        if !self.visible || self.nav.dismissed || key.mods != Default::default() {
-            return false;
+        if !self.visible || self.nav.dismissed {
+            return self.capture;
+        }
+        if self.capture && (!ui.input().preedit.is_empty() || !ui.input().text.is_empty()) {
+            // IME confirmation is not confirmation of the selected command.
+            return true;
+        }
+        if key.mods != Default::default() {
+            if self.capture && (key.mods.ctrl || key.mods.cmd) && key.key == KeyCode::Char('u') {
+                self.nav.search = Some(Query::default());
+                self.nav.selected = 0;
+                ui.request_repaint();
+            }
+            return self.capture;
         }
         match key.key {
             KeyCode::Named(Key::Up) => self.step(ui, false),
@@ -246,13 +426,34 @@ impl Picker {
                 self.nav.dismissed = true;
                 ui.request_repaint();
             }
-            KeyCode::Named(Key::Tab) => self.fill(ui, live, self.nav.selected),
-            _ => return false,
+            KeyCode::Named(Key::Tab) if !self.capture => self.focus_search(ui),
+            KeyCode::Named(Key::Tab | Key::Enter) if self.capture => {
+                if self
+                    .list
+                    .as_ref()
+                    .is_some_and(|list| !list.commands.is_empty())
+                {
+                    self.fill(ui, live, self.nav.selected)
+                }
+            }
+            KeyCode::Named(k) if self.capture => {
+                if let Some(query) = self.nav.search.as_mut() {
+                    query.edit(k);
+                    if matches!(k, Key::Backspace | Key::Delete) {
+                        self.nav.selected = 0;
+                    }
+                    ui.request_repaint();
+                }
+            }
+            _ => return self.capture,
         }
         true
     }
 
-    pub fn finish(self, ui: &mut Ui<'_>, live: &LiveTerminal) {
+    pub fn finish(mut self, ui: &mut Ui<'_>, live: &LiveTerminal) {
+        if self.nav.dismissed {
+            self.nav.search = None;
+        }
         ui.local_mut(("history-nav", live.identity), Navigation::default, |v| {
             *v = self.nav
         });
@@ -278,6 +479,22 @@ fn shorten(cmd: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_query_edits_unicode_and_ignores_controls() {
+        let mut q = Query::default();
+        q.insert("a数据\r\n\t");
+        q.edit(Key::Left);
+        q.edit(Key::Backspace);
+        q.insert("工具");
+        assert_eq!(q.text, "a工具据");
+        q.edit(Key::Delete);
+        assert_eq!(q.text, "a工具");
+        q.edit(Key::Home);
+        q.edit(Key::Right);
+        q.insert("b");
+        assert_eq!(q.text, "ab工具");
+    }
+
     #[test]
     fn truncate_unicode_on_boundaries() {
         assert_eq!(shorten("测试跨端", 5), "测试…");
