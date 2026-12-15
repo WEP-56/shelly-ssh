@@ -10,6 +10,7 @@ const PAD: f32 = 5.;
 struct Navigation {
     revision: u64,
     selected: usize,
+    shelf_version: u64,
     dismissed: bool,
 }
 
@@ -74,6 +75,12 @@ impl Picker {
             && ui.input().text.is_empty())
         .then(|| live.engine.history_suggestions(revision))
         .flatten();
+        if let Some(list) = &list
+            && nav.shelf_version != list.version
+        {
+            nav.selected = 0;
+            nav.shelf_version = list.version;
+        }
         let show = ui.animate(
             ("history-show", live.identity),
             if list.is_some() { 1. } else { 0. },
@@ -170,12 +177,7 @@ impl Picker {
                 Rect::new(x + 13., top + 7., 14., 14.),
                 if selected { accent } else { muted },
             );
-            // The terminal engine only admits printable single-byte commands.
-            let text = if cmd.len() > limit {
-                format!("{}…", &cmd[..limit.saturating_sub(1)])
-            } else {
-                cmd.clone()
-            };
+            let text = shorten(cmd, limit);
             p.text(
                 font,
                 (x + 35., top + 6.),
@@ -198,12 +200,10 @@ impl Picker {
 
     fn fill(&mut self, ui: &mut Ui<'_>, live: &LiveTerminal, index: usize) {
         if let Some(list) = &self.list
-            && let Some(cmd) = list.commands.get(index)
-            && live.engine.revision() == self.nav.revision
+            && let Some(bytes) = live.engine.history_suffix(self.nav.revision, list, index)
         {
             // A printable suffix only. No Enter, no cursor editing, no command execution.
-            live.engine.history_cancel_line();
-            if !live.input(cmd.as_bytes()[list.prefix_len..].to_vec()) {
+            if !live.input(bytes) {
                 ui.toast(t!("terminal-input-full")).danger();
             }
         }
@@ -259,9 +259,31 @@ impl Picker {
     }
 }
 
+// Truncate at UTF-8 boundaries; reserve two cells for wide glyphs.
+fn shorten(cmd: &str, limit: usize) -> String {
+    let mut cells = 0;
+    let mut last = 0;
+    for (offset, c) in cmd.char_indices() {
+        cells += if c.is_ascii() { 1 } else { 2 };
+        if cells > limit {
+            return format!("{}…", &cmd[..last]);
+        }
+        if cells < limit {
+            last = offset + c.len_utf8();
+        }
+    }
+    cmd.to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn truncate_unicode_on_boundaries() {
+        assert_eq!(shorten("测试跨端", 5), "测试…");
+        assert_eq!(shorten("中", 2), "中");
+    }
+
     #[test]
     fn picker_respects_edges_and_never_hides_the_active_line() {
         let bounds = (620., 320.);

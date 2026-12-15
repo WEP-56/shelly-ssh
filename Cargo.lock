@@ -3759,6 +3759,7 @@ name = "shelly-terminal"
 version = "0.3.0"
 dependencies = [
  "alacritty_terminal",
+ "base64",
  "shelly-domain",
 ]
 

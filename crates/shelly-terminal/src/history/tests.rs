@@ -1,5 +1,6 @@
-use super::{LIMIT, SharedTerminal, eligible};
+use super::{CommandHistory, STANDARD, SharedTerminal};
 use crate::engine::GridSize;
+use base64::Engine as _;
 
 const TAG: &str = "0123456789abcdef0123456789abcdef";
 
@@ -17,6 +18,7 @@ fn prompt(term: &SharedTerminal, id: u64) {
 }
 
 fn report(term: &SharedTerminal, id: u64, cmd: &str) {
+    let cmd = STANDARD.encode(format!("{id:5}  {cmd}\n"));
     let data = format!("\r\n\x1b[?2004l\r\x1b]133;Shelly;{TAG};C;{id};{cmd}\x07");
     for fragment in data.as_bytes().chunks(3) {
         term.feed(fragment);
@@ -32,7 +34,7 @@ fn submit(term: &SharedTerminal, id: u64, cmd: &str) {
 
 fn cmds(term: &SharedTerminal) -> Vec<String> {
     term.history_suggestions(term.revision())
-        .map_or_else(Vec::new, |m| m.commands)
+        .map_or_else(Vec::new, |m| m.commands.to_vec())
 }
 
 #[test]
@@ -64,6 +66,14 @@ fn only_explicit_shell_reports_after_interactive_submission() {
     prompt(&other, 8);
     other.feed(b"g");
     assert!(cmds(&other).is_empty());
+    t.inner
+        .lock()
+        .unwrap()
+        .history
+        .as_ref()
+        .unwrap()
+        .commands
+        .clear();
     t.update_history(true, true);
     prompt(&t, 9);
     t.feed(b"g");
@@ -92,41 +102,58 @@ fn connection_reset_tui_scrollback_and_unknown_markers_are_inert() {
 }
 
 #[test]
-fn history_is_bounded_and_sensitive_or_executable_payloads_are_dropped() {
-    for value in [
-        "sudo ls",
-        "git config",
-        "git;pwd",
-        "ls\nls",
-        "git\tstatus",
-        "ls .env",
-        "ls ~/.ssh",
-        "cat /etc/shadow",
-        "cat id_rsa.key",
-        "docker login",
-        "kubectl get secrets",
-        "ls --token foo",
-        "git credential show",
-        "ls \x1b[2J",
-        "cat ${HOME}/test",
-    ] {
-        assert!(!eligible(value), "{value}");
+fn history_import_and_fresh_commands_follow_the_vault_across_tabs() {
+    let shelf = CommandHistory::default();
+    let first = armed();
+    first.share_history(&shelf);
+    let mut batch = String::new();
+    for n in 0..210 {
+        batch.push_str(&format!("{n:5}  {TAG}:pnpm custom --mode={n}\n"));
     }
-    let t = armed();
-    for n in 1..=LIMIT + 2 {
-        submit(&t, n as u64, &format!("ls /tmp/{n}"));
+    batch.push_str(&format!(
+        "  211  {TAG}:echo 'multi\nline'\n  212  {TAG}:pnpm test | grep '测试'\n"
+    ));
+    let data = format!("\x1b]133;Shelly;{TAG};I;{}\x07", STANDARD.encode(batch));
+    for fragment in data.as_bytes().chunks(7) {
+        first.feed(fragment);
     }
-    prompt(&t, 140);
-    t.feed(b"l");
-    let values = cmds(&t);
-    assert_eq!(values.len(), LIMIT);
-    assert_eq!(values.last().unwrap(), "ls /tmp/3");
-    t.scroll(2);
-    assert!(cmds(&t).is_empty());
+    assert_eq!(first.take_history_import(), Some(Ok(211)));
+    assert!(shelf.matching("echo").1.is_empty());
+    submit(&first, 213, "pnpm build && ./my-app");
+    let other = SharedTerminal::new(GridSize::new(90, 8));
+    for _ in 0..2 {
+        other.reset_shell();
+        other.share_history(&shelf);
+        other.feed(b"\r\n\x1b[?2004huser@host:~$ ");
+        other.history_begin_edit();
+        other.feed(b"p");
+        let seen = other.history_suggestions(other.revision()).unwrap();
+        assert_eq!(seen.commands.len(), 212);
+        assert_eq!(
+            other.history_suffix(other.revision(), &seen, 0).unwrap(),
+            b"npm build && ./my-app"
+        );
+        other.feed("npm test | grep '测".as_bytes());
+        assert_eq!(cmds(&other), ["pnpm test | grep '测试'"]);
+        assert!(other.history_suffix(other.revision(), &seen, 0).is_none());
+    }
+    other.feed(b"\r\n\x1b[?2004lPassword: ");
+    other.history_begin_edit();
+    other.feed(b"p");
+    assert!(cmds(&other).is_empty());
+    first.update_history(false, false);
+    shelf.clear();
+    first.feed(data.as_bytes());
+    assert!(shelf.is_empty());
+    shelf.restore(None);
+    first.update_history(true, false);
+    assert!(first.history_hook(TAG).is_none());
+    submit(&first, 214, "pnpm build");
+    assert!(shelf.is_empty());
 }
 
 #[test]
-fn disabling_drops_existing_and_inflight_reports_then_reuses_the_same_hook() {
+fn disabling_pauses_collection_without_losing_saved_commands() {
     let t = armed();
     submit(&t, 1, "git status");
     prompt(&t, 2);
@@ -137,9 +164,91 @@ fn disabling_drops_existing_and_inflight_reports_then_reuses_the_same_hook() {
     t.update_history(true, false);
     prompt(&t, 4);
     t.feed(b"g");
-    assert!(cmds(&t).is_empty());
+    assert_eq!(cmds(&t), ["git status"]);
     submit(&t, 5, "git log");
     prompt(&t, 6);
     t.feed(b"g");
-    assert_eq!(cmds(&t), ["git log"]);
+    assert_eq!(cmds(&t), ["git log", "git status"]);
+}
+
+/// Exercises the exact one-line command with a real shell, never user data.
+#[cfg(target_os = "linux")]
+#[test]
+fn real_interactive_bash_import_and_subsequent_reports() {
+    let shelf = CommandHistory::default();
+    let t = armed();
+    t.share_history(&shelf);
+    let hook = t.history_hook(TAG).unwrap();
+    let script = r#"
+import os, pty, sys, select, time, base64, tempfile, signal
+with tempfile.TemporaryDirectory() as home:
+    f = home + '/history'
+    open(f, 'w').write("custom_cli --arg='old command'\nrg 数据 | sort\n")
+    pid, fd = pty.fork()
+    if not pid:
+        os.execve('/bin/bash', ['bash','--noprofile','--norc','-i'],
+            dict(HOME=home, PATH='/usr/bin:/bin', TERM='xterm-256color', HISTFILE=f, LANG='C.UTF-8',
+              HISTCONTROL='ignoreboth', HISTIGNORE='echo hidden', PS1='qa@host:~$ '))
+    def read_until(marker):
+        data = b''
+        stop = time.monotonic() + 5
+        while marker not in data:
+            assert time.monotonic() < stop, data[-240:]
+            if select.select([fd],[],[],0.1)[0]:
+                data += os.read(fd,16384)
+        print(base64.b64encode(data).decode('ascii'))
+    try:
+        read_until(b'qa@host:~$ ')
+        os.write(fd, b'\x1b[200~' + sys.argv[1].encode() + b'\x1b[201~\r')
+        read_until(b';B;3\x07')
+        os.write(fd, "echo '中文入库' | cat\r".encode())
+        read_until(b';B;4\x07')
+        os.write(fd, b'echo hidden\r')
+        read_until(b';B;4\x07')
+        os.write(fd, b"read -s -p 'Password: ' pw\r")
+        read_until(b'\x07Password: ')
+        os.write(fd, b'not-a-command\r')
+        read_until(b';B;5\x07')
+    finally:
+        os.kill(pid,signal.SIGKILL)
+        os.waitpid(pid,0)
+"#;
+    let out = std::process::Command::new("python3")
+        .arg("-c")
+        .arg(script)
+        .arg(hook)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (i, line) in std::str::from_utf8(&out.stdout)
+        .unwrap()
+        .lines()
+        .enumerate()
+    {
+        if i >= 2 {
+            t.history_submit();
+        }
+        let output = STANDARD.decode(line).unwrap();
+        for chunk in output.chunks(23) {
+            t.feed(chunk);
+        }
+        if i == 1 {
+            assert_eq!(t.take_history_import(), Some(Ok(2)));
+        }
+    }
+    assert_eq!(
+        shelf.snapshot(),
+        [
+            "read -s -p 'Password: ' pw",
+            "echo '中文入库' | cat",
+            "rg 数据 | sort",
+            "custom_cli --arg='old command'"
+        ]
+    );
+    t.feed(b"e");
+    assert_eq!(cmds(&t), ["echo '中文入库' | cat"]);
 }

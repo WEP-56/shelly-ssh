@@ -26,6 +26,7 @@ pub const TAG_TERM_SECONDARY: u32 = 102;
 
 #[derive(Debug, Default)]
 pub struct TerminalActions {
+    pub history_settings: bool,
     pub reconnect: Option<bool>,
     pub open_quick_connect: bool,
     pub toggle_split: bool,

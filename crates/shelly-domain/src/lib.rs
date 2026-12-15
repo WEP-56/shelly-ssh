@@ -857,3 +857,5 @@ mod layout_preference_tests {
         assert!(!preferences.auto_check_updates);
     }
 }
+
+pub mod command_history;

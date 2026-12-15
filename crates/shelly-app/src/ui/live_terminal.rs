@@ -25,6 +25,17 @@ pub fn render(
     let live = pane.live.as_mut().expect("live terminal");
     live.refresh();
     let view = live.snapshot.clone();
+    if let Some(result) = live.engine.take_history_import() {
+        match result {
+            Ok(count) => {
+                ui.toast(t!("history-imported", count = count.to_string()))
+                    .success();
+            }
+            Err(()) => {
+                ui.toast(t!("history-failed")).danger();
+            }
+        }
+    }
     let mut focus = false;
     let mut resized = None;
     let mut cell_width = font_size as f32 * 0.6;
@@ -255,9 +266,8 @@ pub fn render(
                                     && !pasted
                                 {
                                     live.engine.history_submit();
-                                } else if m.ctrl
-                                    || m.cmd
-                                    || m.alt
+                                } else if ((m.ctrl || m.cmd)
+                                    && matches!(shortcut.key, KeyCode::Char('c' | 'd' | 'z')))
                                     || matches!(shortcut.key, KeyCode::Named(Key::Enter))
                                 {
                                     live.engine.history_cancel_line();
@@ -275,8 +285,13 @@ pub fn render(
                     && !ime.text().is_empty()
                 {
                     let text = ime.text().to_owned();
+                    if live.history_rows > 0 && !text.contains(['\r', '\n']) {
+                        live.engine.history_begin_edit();
+                    }
                     let bytes = if pasted || text.contains(['\r', '\n']) {
-                        live.engine.history_cancel_line();
+                        if text.contains(['\r', '\n']) {
+                            live.engine.history_cancel_line();
+                        }
                         live.engine.paste(&text)
                     } else {
                         text.into_bytes()
@@ -295,13 +310,24 @@ pub fn render(
                     {
                         if let Some(text) = shelly_win32::clipboard::text() {
                             ui.focus(&canvas);
-                            live.engine.history_cancel_line();
+                            if text.contains(['\r', '\n']) {
+                                live.engine.history_cancel_line();
+                            }
                             if !live.input(live.engine.paste(&text)) {
                                 ui.toast(t!("terminal-input-full")).danger();
                             }
                         } else {
                             ui.toast(t!("terminal-clipboard-empty")).danger();
                         }
+                    }
+                    if live.history_rows == 0
+                        && state == ConnectionState::Connected
+                        && ui
+                            .menu_item(t!("history-settings"))
+                            .icon(IconName::History)
+                            .clicked()
+                    {
+                        actions.history_settings = true;
                     }
                     if live.history_rows > 0
                         && state == ConnectionState::Connected
@@ -314,9 +340,20 @@ pub fn render(
                             .engine
                             .history_hook(&uuid::Uuid::new_v4().simple().to_string())
                         {
-                            ui.copy_text(hook);
-                            ui.toast(t!("history-copied"));
+                            if live.engine.history_at_prompt() {
+                                // Fill, never execute. The user can inspect, cancel or press Enter.
+                                if live.input(live.engine.paste(&hook)) {
+                                    ui.toast(t!("history-review"));
+                                } else {
+                                    ui.toast(t!("terminal-input-full")).danger();
+                                }
+                            } else {
+                                ui.copy_text(hook);
+                                ui.toast(t!("history-copied"));
+                            }
                             ui.focus(&canvas);
+                        } else {
+                            ui.toast(t!("history-locked")).danger();
                         }
                     }
                     if ui.menu_item(t!("terminal-find")).clicked() {

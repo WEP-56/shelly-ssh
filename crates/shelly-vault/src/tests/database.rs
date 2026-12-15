@@ -228,3 +228,78 @@ async fn worker_flushes_pending_saves_and_reports_failed_transactions() {
         "flushed-on-drop"
     );
 }
+
+#[test]
+fn encrypted_history_is_bound_to_the_vault_and_can_be_cleared() {
+    let mut db = Database::memory().unwrap();
+    let commands = vec!["pnpm dev --port 4421".to_owned()];
+    db.save_history(&commands).unwrap();
+    let encrypted: Vec<u8> = db
+        .conn
+        .query_row(
+            "SELECT value FROM vault_meta WHERE key='command_history_v1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        !encrypted
+            .windows(commands[0].len())
+            .any(|w| w == commands[0].as_bytes())
+    );
+    assert_eq!(db.load_history().unwrap().unwrap(), commands);
+    db.lock();
+    assert!(db.load_history().unwrap().is_none());
+    db.save_history(&[]).unwrap();
+    assert_eq!(
+        db.conn
+            .query_row(
+                "SELECT COUNT(*) FROM vault_meta WHERE key='command_history_v1'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn global_history_survives_reopen_and_is_not_in_exports_or_locked_suggestions() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = VaultStore::open(dir.path()).unwrap();
+    store
+        .set_password(Zeroizing::new("test phrase".to_owned()))
+        .await
+        .unwrap();
+    let history = store.command_history();
+    history.record("custom-cli --config '测试.json' | sort".to_owned());
+    store.flush().await.unwrap();
+    assert!(
+        !serde_json::to_string(&store.load())
+            .unwrap()
+            .contains("custom-cli")
+    );
+    assert!(store.take_errors().is_empty());
+    drop(store);
+    let reopened = VaultStore::open(dir.path()).unwrap();
+    let history = reopened.command_history();
+    assert!(history.is_locked());
+    assert!(history.snapshot().is_empty());
+    reopened
+        .unlock(Zeroizing::new("test phrase".to_owned()))
+        .await
+        .unwrap();
+    assert_eq!(
+        history.snapshot(),
+        ["custom-cli --config '测试.json' | sort"]
+    );
+    reopened.lock().await.unwrap();
+    assert!(history.snapshot().is_empty());
+    history.clear();
+    reopened.flush().await.unwrap();
+    reopened
+        .unlock(Zeroizing::new("test phrase".to_owned()))
+        .await
+        .unwrap();
+    assert!(history.snapshot().is_empty());
+}

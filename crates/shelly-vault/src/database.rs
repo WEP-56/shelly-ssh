@@ -286,6 +286,34 @@ impl Database {
         self.save_inner(&snapshot, true)
     }
 
+    // A separate authenticated payload, outside host credentials, preferences and exports.
+    pub fn load_history(&self) -> Result<Option<Vec<String>>> {
+        let Some(key) = &self.key else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.meta("command_history_v1")? else {
+            return Ok(Some(Vec::new()));
+        };
+        let data = crypto::decrypt(key, &bytes, b"Shelly/command-history/v1")?;
+        Ok(Some(serde_json::from_slice(&data)?))
+    }
+
+    pub fn save_history(&self, commands: &[String]) -> Result<()> {
+        if commands.is_empty() {
+            self.conn
+                .execute("DELETE FROM vault_meta WHERE key='command_history_v1'", [])?;
+        } else {
+            let key = self.key.as_ref().context("Vault 已锁定")?;
+            let data = Zeroizing::new(serde_json::to_vec(commands)?);
+            let encrypted = crypto::encrypt(key, &data, b"Shelly/command-history/v1")?;
+            self.conn.execute(
+                "INSERT OR REPLACE INTO vault_meta VALUES ('command_history_v1', ?1)",
+                params![encrypted],
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn put_secret(&mut self, id: &str, kind: SecretKind, value: &[u8]) -> Result<()> {
         ensure!(!id.is_empty(), "凭据 ID 不能为空");
         let key = self.key.as_ref().context("Vault 已锁定")?;

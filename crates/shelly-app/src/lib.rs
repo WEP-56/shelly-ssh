@@ -660,11 +660,13 @@ impl ShellyApp {
             let session = &mut self.sessions[index];
             for pane in std::iter::once(&mut session.primary).chain(&mut session.secondary) {
                 if let Some(live) = &mut pane.live {
-                    live.history_rows = if self.prefs.history_enabled {
-                        self.prefs.history_rows.clamp(1, 12) as usize
-                    } else {
-                        0
-                    };
+                    live.history_rows =
+                        if self.prefs.history_enabled && !session.id.starts_with("mcp-") {
+                            live.engine.share_history(&self.vault.command_history());
+                            self.prefs.history_rows.clamp(1, 12) as usize
+                        } else {
+                            0
+                        };
                 }
             }
         }
@@ -2027,6 +2029,11 @@ impl App for ShellyApp {
         if let Some(cmd) = title_actions.run_snippet {
             self.run_command_in_active_pane(&cmd);
         }
+        if term_actions.history_settings {
+            self.prefs_tab = PrefsTab::Terminal;
+            self.prefs_query.clear();
+            ui.open_dialog(DIALOG_PREFERENCES);
+        }
         if title_actions.open_preferences || modal_actions.open_preferences {
             ui.open_dialog(DIALOG_PREFERENCES);
         }
@@ -2307,9 +2314,11 @@ impl App for ShellyApp {
                 }
             }
             if modal_actions.clear_history {
+                self.vault.command_history().clear();
                 ui.toast(t!("history-cleared")).success();
             }
         }
+        let _ = self.vault.sync_command_history();
         if modal_actions.prefs_changed {
             self.apply_preferences(ui);
             if let Some(tray) = &self.tray {

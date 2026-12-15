@@ -18,12 +18,23 @@ type Job = Box<dyn FnOnce(&mut Database) + Send>;
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
 struct Shared {
+    history: shelly_domain::command_history::CommandHistory,
     snapshot: Mutex<VaultSnapshot>,
     errors: Mutex<Vec<String>>,
     wake: Mutex<Option<Wake>>,
 }
 
 impl Shared {
+    fn reload_history(&self, db: &Database) {
+        match db.load_history() {
+            Ok(items) => self.history.restore(items),
+            Err(error) => {
+                self.history.restore(None);
+                self.report(&error);
+            }
+        }
+    }
+
     fn report(&self, error: &anyhow::Error) {
         if let Ok(mut errors) = self.errors.lock() {
             errors.push(format!("{error:#}"));
@@ -81,6 +92,7 @@ impl VaultStore {
         let (tx, rx) = mpsc::sync_channel::<Job>(128);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let shared = Arc::new(Shared {
+            history: Default::default(),
             snapshot: Mutex::new(VaultSnapshot::default()),
             errors: Mutex::new(Vec::new()),
             wake: Mutex::new(None),
@@ -94,6 +106,7 @@ impl VaultStore {
                         .snapshot
                         .lock()
                         .map_err(|_| anyhow!("Vault 缓存锁损坏"))? = db.load()?;
+                    state.reload_history(&db);
                     Ok(db)
                 }) {
                     Ok(db) => {
@@ -188,7 +201,30 @@ impl VaultStore {
         rx.await.context("Vault 工作线程已退出")?
     }
 
+    pub fn command_history(&self) -> shelly_domain::command_history::CommandHistory {
+        self.0.shared.history.clone()
+    }
+
+    /// Only queue an encrypted write after an import, confirmed command or explicit clear.
+    pub fn sync_command_history(&self) -> Result<()> {
+        let state = self.0.shared.clone();
+        if !state.history.take_dirty() {
+            return Ok(());
+        }
+        let result = self.enqueue(Box::new(move |db| {
+            if let Err(error) = db.save_history(&state.history.snapshot()) {
+                state.report(&error);
+            }
+        }));
+        if let Err(error) = &result {
+            self.0.shared.history.retry();
+            self.0.shared.report(error);
+        }
+        result
+    }
+
     pub async fn flush(&self) -> Result<()> {
+        self.sync_command_history()?;
         self.call(|_| Ok(())).await
     }
     pub async fn status(&self) -> Result<VaultStatus> {
@@ -201,17 +237,40 @@ impl VaultStore {
         .await
     }
     pub async fn unlock(&self, password: Zeroizing<String>) -> Result<()> {
-        self.call(move |db| db.unlock(&password)).await
+        let state = self.0.shared.clone();
+        self.call(move |db| {
+            let locked = db.is_locked();
+            db.unlock(&password)?;
+            if locked {
+                state.reload_history(db);
+            }
+            Ok(())
+        })
+        .await
     }
     pub async fn lock(&self) -> Result<()> {
-        self.call(|db| {
+        let state = self.0.shared.clone();
+        self.call(move |db| {
+            if state.history.take_dirty() {
+                db.save_history(&state.history.snapshot())?;
+            }
+            state.history.restore(None);
             db.lock();
             Ok(())
         })
         .await
     }
     pub async fn set_password(&self, password: Zeroizing<String>) -> Result<()> {
-        self.call(move |db| db.set_password(&password)).await
+        let state = self.0.shared.clone();
+        self.call(move |db| {
+            let locked = db.is_locked();
+            db.set_password(&password)?;
+            if locked {
+                state.reload_history(db);
+            }
+            Ok(())
+        })
+        .await
     }
     pub async fn use_dpapi(&self) -> Result<()> {
         self.call(Database::use_dpapi).await

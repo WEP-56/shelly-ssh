@@ -31,6 +31,7 @@ fn real_canvas_history_fill_is_local_and_never_submits_a_command() {
             true
         }));
         let start = Instant::now();
+        let shared = app.vault.command_history();
         let mut step = 0;
         let mut frame = |ctx: &mut Context| {
             step += 1;
@@ -70,7 +71,7 @@ fn real_canvas_history_fill_is_local_and_never_submits_a_command() {
                 mods: Default::default(),
             });
             frame(&mut ctx);
-            term.feed(format!("\r\n\x1b[?2004l\r\x1b]133;Shelly;{TAG};C;{i};{cmd}\x07").as_bytes());
+            shared.record(cmd.to_string());
         }
         sent.lock().unwrap().clear();
         let row = if bottom { term.snapshot().size.rows } else { 3 };
