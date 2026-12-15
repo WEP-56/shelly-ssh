@@ -64,7 +64,7 @@ default-members = ["crates/shelly"]
 exclude = ["fronted-example", "vendor"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-only"
